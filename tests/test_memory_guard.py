@@ -83,15 +83,21 @@ def test_memoryerror_is_contained(monkeypatch):
     assert any("内存不足" in warning for warning in result.warnings)
 
 
-def test_preflight_refuses_native_operator_when_memory_is_low(monkeypatch):
+def test_low_memory_degrades_instead_of_skipping(monkeypatch):
+    """Below the model floor (but above the hard floor) run heuristics.
+
+    Skipping made a busy laptop report 0/N operators and「证据不足」; degrading
+    keeps coverage and down-weights trust instead.
+    """
     adapter = _FakeAdapter("effort", "native")
     monkeypatch.setattr("services.core.registry.get_adapter", lambda name: adapter)
     monkeypatch.setenv("MIN_FREE_MB", "4096")
     monkeypatch.setattr(executor, "available_mb", lambda: 512.0)
     result = executor.run_operator("effort", _context())
-    assert result.status == "rejected_memory"
-    assert adapter.calls == 0, "an operator must not load weights when memory is short"
-    assert any("已跳过" in warning for warning in result.warnings)
+    assert result.status == "ok"
+    assert adapter.calls == 1, "an operator must still produce evidence"
+    assert result.backend == "heuristic"
+    assert any("启发式路径" in warning for warning in result.warnings)
 
 
 def test_preflight_does_not_block_heuristic_operators(monkeypatch):

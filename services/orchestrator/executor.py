@@ -33,8 +33,17 @@ DEFAULT_TIMEOUT_SEC = 300.0
 #: API down rather than failing one operator.
 _HEAVY_LOCK = threading.Lock()
 
+#: Operators that have already loaded their weights *in this process*. They are
+#: resident, so running them again needs almost no new memory — the per-model
+#: floor must not apply to them, otherwise a busy machine reports
+#: "可用内存不足" forever while the models sit happily in RAM.
+_LOADED: set = set()
+
 #: Refuse to start a native operator when the host is this close to the edge.
 DEFAULT_MIN_FREE_MB = 1024
+
+#: Below this, even a heuristic pass is unsafe — reject instead of degrading.
+DEFAULT_HARD_FLOOR_MB = 200
 
 
 def operator_min_free_mb(tool: str) -> int:
@@ -69,6 +78,13 @@ def min_free_mb() -> int:
         return max(0, value)
     except (TypeError, ValueError):
         return DEFAULT_MIN_FREE_MB
+
+
+def hard_floor_mb() -> int:
+    try:
+        return max(0, int(os.getenv("MIN_FREE_HARD_MB", str(DEFAULT_HARD_FLOOR_MB))))
+    except (TypeError, ValueError):
+        return DEFAULT_HARD_FLOOR_MB
 
 
 def available_mb() -> Optional[float]:
@@ -175,24 +191,22 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
     if isinstance(tool_extra, dict):
         payload.update(tool_extra)
 
-    # An operator that fell back to the heuristic after a transient failure
-    # gets another chance at the native weights before the call is made.
-    if adapter.backend != "native" and adapter.spec is not None:
-        if getattr(adapter.spec, "backend", None) == "native":
-            adapter.retry_native()
-
     logger.info("operator %s starting (backend=%s)", tool, adapter.backend)
 
     wants_native = adapter.backend == "native" or getattr(
         getattr(adapter, "spec", None), "backend", None
     ) == "native"
 
+    degraded_for_memory = ""
     if wants_native:
         free = available_mb()
-        floor = operator_min_free_mb(tool)
-        if free is not None and free < floor:
+        hard = hard_floor_mb()
+        if free is not None and free < hard:
             logger.warning(
-                "operator %s skipped: only %.0f MB free (< %d MB)", tool, free, floor
+                "operator %s rejected: only %.0f MB free (< hard floor %d MB)",
+                tool,
+                free,
+                hard,
             )
             return ToolResult(
                 tool=tool,
@@ -200,14 +214,42 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
                 status="rejected_memory",
                 reliability_score=0.0,
                 warnings=[
-                    f"可用内存仅 {free:.0f} MB，低于下限 {floor} MB，已跳过该算子以避免进程被 OOM 终止"
+                    f"可用内存仅 {free:.0f} MB，低于硬下限 {hard} MB，无法安全执行任何算子"
                 ],
             )
+        # A memory floor only guards the *weight load*. Once the model is
+        # resident, re-running it allocates almost nothing — so a busy machine
+        # must not be told its own loaded models are unavailable.
+        floor = hard if tool in _LOADED else operator_min_free_mb(tool)
+        if free is not None and free < floor:
+            # Degrade instead of skipping: heuristics need no weights, so the
+            # operator still contributes evidence at reduced trust. Skipping
+            # would drop coverage to zero and the verdict to "证据不足".
+            degraded_for_memory = (
+                f"可用内存仅 {free:.0f} MB（低于该模型所需的 {floor} MB），"
+                f"本次以启发式路径运行，未加载原生权重"
+            )
+            logger.warning("operator %s degraded to heuristic: %s", tool, degraded_for_memory)
+            adapter.backend = "heuristic"
+            adapter._loaded_backend = "heuristic"
 
-    lock = _HEAVY_LOCK if wants_native and heavy_concurrency() == 1 else None
+    lock = _HEAVY_LOCK if wants_native and not degraded_for_memory and heavy_concurrency() == 1 else None
     if lock is not None:
         lock.acquire()
     try:
+        # An operator that fell back earlier gets another chance at the native
+        # weights — but only inside the lock and only when memory allows it, so
+        # the retry itself cannot become the allocation that kills the process.
+        if (
+            wants_native
+            and not degraded_for_memory
+            and adapter.backend != "native"
+            and getattr(getattr(adapter, "spec", None), "backend", None) == "native"
+        ):
+            try:
+                adapter.retry_native()
+            except Exception as exc:  # pragma: no cover - adapter specific
+                logger.warning("operator %s retry_native failed: %s", tool, exc)
         result = adapter.run(payload)
     except (MemoryError, RuntimeError) as exc:
         message = str(exc)
@@ -226,6 +268,11 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
     finally:
         if lock is not None:
             lock.release()
+
+    if result.backend == "native" and result.status == "ok":
+        _LOADED.add(tool)
+    if degraded_for_memory:
+        result.warnings.append(degraded_for_memory)
 
     logger.info(
         "operator %s finished: status=%s backend=%s fake=%.3f reliability=%.2f (%d ms)",
