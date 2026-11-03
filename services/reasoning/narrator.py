@@ -145,12 +145,17 @@ def render_prompt_view(digest: Dict[str, Any]) -> str:
         else f"跨检验项一致度：{agreement}"
     )
     quality = digest.get("quality") or {}
-    if quality.get("quality_estimate"):
+    estimate = quality.get("quality_estimate")
+    has_estimate = isinstance(estimate, (int, float)) and estimate > 0
+    generations = quality.get("encode_generations")
+    if has_estimate:
         lines.append(
-            f"输入质量：估计质量 {quality.get('quality_estimate')}"
-            f"（来源 {quality.get('quality_source') or '未知'}），"
-            f"编码世代 {quality.get('encode_generations')}"
+            f"输入质量：估计质量 {estimate}（来源 {quality.get('quality_source') or '未知'}）"
+            + (f"，编码世代 {generations}" if generations else "")
         )
+    elif quality:
+        # -1 is the "unknown" sentinel; printing it reads as a measurement.
+        lines.append("输入质量：无法估计（容器无 JPEG 量化表，像素层面也未恢复出编码史）")
     sensitivity = digest.get("sensitivity") or {}
     if sensitivity.get("expected_tpr") is not None:
         lines.append(
@@ -174,7 +179,14 @@ def render_prompt_view(digest: Dict[str, Any]) -> str:
     if digest.get("gated"):
         names = "、".join(item["label"] for item in digest["gated"])
         lines.append(f"辅助参考项（不参与加权）：{names}")
-    for entry in digest.get("localization") or []:
+    media = digest.get("media") or {}
+    low_res = min(int(media.get("width") or 0), int(media.get("height") or 0)) < 128
+    if low_res:
+        lines.append(
+            f"分辨率提示：{media.get('width')}×{media.get('height')} 低于定位类检验的"
+            "标定分辨率，区域位置与面积仅供参考"
+        )
+    for entry in [] if low_res else (digest.get("localization") or []):
         edge = "（贴边，需考虑边界效应）" if entry.get("touches_edge") else ""
         lines.append(
             f"可疑区域（{entry['label']}）：位于画面{entry['position']}，"
@@ -257,15 +269,15 @@ def _localization_digest(result: ForensicResult) -> List[Dict[str, Any]]:
                 continue
             ys, xs = np.nonzero(binary)
             cx, cy = float(xs.mean()) / w, float(ys.mean()) / h
-            regions: List[str] = []
-            regions.append("左" if cx < 0.4 else ("右" if cx > 0.6 else "中"))
-            regions.append("上" if cy < 0.4 else ("下" if cy > 0.6 else "中"))
+            horizontal = "左" if cx < 0.4 else ("右" if cx > 0.6 else "")
+            vertical = "上" if cy < 0.4 else ("下" if cy > 0.6 else "")
+            position = (vertical + horizontal) or "中央"
             entries.append(
                 {
                     "tool": row.tool,
                     "label": TOOL_LABEL_CN.get(str(row.tool), str(row.tool)),
                     "area_pct": round(area * 100.0, 2),
-                    "position": "".join(regions),
+                    "position": position,
                     "centroid": [round(cx, 3), round(cy, 3)],
                     "touches_edge": bool(
                         binary[: max(1, h // 40)].any()

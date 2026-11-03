@@ -447,7 +447,7 @@ export default function HomePage() {
                 ? `可用算子仅 ${result.fusion.n_usable} 项，低于决断门槛 ${result.fusion.min_usable_required}——单算子结论不会被采纳。`
                 : result.fusion.unvalidated_modalities && result.fusion.unvalidated_modalities.length > 0
                 ? `含未验证模态（${result.fusion.unvalidated_modalities.join('、')}）——该通道尚未在真实库上验收，决断门槛已提高。`
-                : `可用算子仅 ${result.fusion.n_usable} 项（少于 3 项），一致度不能当作独立交叉验证；请结合人工复核。`}
+                : null}
             </div>
           )}
 
