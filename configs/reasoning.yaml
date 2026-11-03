@@ -1,0 +1,28 @@
+# Reasoning layer: turns the fused, numeric evidence into readable analysis.
+#
+# The model may ONLY restate what the pipeline measured — it cannot change the
+# verdict, invent numbers, or name operators that did not run. Prose that fails
+# the grounding check is dropped and the deterministic template is used, so a
+# misconfigured endpoint costs wording quality, never correctness.
+#
+# Credentials come from the environment / .env (never from this file):
+#   LLM_API_KEY=sk-...
+#   LLM_BASE_URL=https://<gateway>/v1     # optional override
+#   LLM_MODEL=<model id>                  # optional override
+enabled: true
+base_url: "https://api.deepseek.com/v1"
+# Model id must match what the gateway exposes. Set it here or via LLM_MODEL.
+model: "deepseek-chat"
+# JSON mode keeps the parser honest; disable if the gateway rejects it.
+response_format: "json"
+temperature: 0.2
+max_tokens: 900
+timeout_sec: 25
+retries: 1
+# Sentences with unattributable numbers are dropped (never shown, never fixed up).
+grounding:
+  numeric_tolerance: 0.051
+  max_lines_per_section: 4
+# The report body carries no attribution line: provenance lives in
+# manifest.json → extra.narrative so the evidence chain stays auditable.
+attribution_in_body: false

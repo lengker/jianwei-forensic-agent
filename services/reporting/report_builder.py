@@ -160,6 +160,44 @@ def build_report(result: ForensicResult) -> Report:
         )
     )
 
+    # -- analysis narrative (reasoning layer) ----------------------------- #
+    # Optional prose layer: it may only restate the numbers above. Any failure
+    # (no key, timeout, ungrounded sentence) falls back to the template text, so
+    # the report never degrades in correctness — only in wording.
+    narrative: Dict[str, Any] = {}
+    try:
+        from services.reasoning.narrator import narrate as _narrate
+
+        narrative = _narrate(result) or {}
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("narrative layer failed: %s", exc)
+
+    if narrative.get("conclusion"):
+        narrative_bullets: List[str] = []
+        for item in narrative.get("conclusion", [])[:3]:
+            narrative_bullets.append(item)
+        bodies: List[str] = []
+        for key, title in (
+            ("consistency", "一致性分析"),
+            ("limitations", "局限与不确定性"),
+            ("review_points", "建议的人工复核"),
+        ):
+            lines = narrative.get(key) or []
+            if lines:
+                bodies.append(f"【{title}】" + " ".join(lines))
+        sections.append(
+            ReportSection(
+                key="narrative",
+                title="分析意见",
+                bullets=narrative_bullets,
+                body="\n".join(bodies),
+                data={
+                    "source": "narrative",
+                    "dropped_lines": (narrative.get("_digest") or {}).get("dropped_lines", 0),
+                },
+            )
+        )
+
     # -- E1: input quality profile ---------------------------------------- #
     q_bullets = []
     if quality:

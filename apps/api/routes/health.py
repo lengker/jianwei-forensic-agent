@@ -13,6 +13,7 @@ from services.core.auth import api_key_is_enabled
 from services.core.config import get_settings, gpu_status
 from services.core.logging import get_logger
 from services.core.registry import adapter_status, catalog_status
+from services.reasoning.llm_client import health as reasoning_health
 
 logger = get_logger(__name__)
 
@@ -52,4 +53,4 @@ async def readiness() -> Dict[str, Any]:
 
 @router.get("/models", dependencies=[Depends(api_key_dep)])
 async def list_models() -> Dict[str, Any]:
-    return {"models": adapter_status()}
+    return {"models": adapter_status(), "reasoning": reasoning_health()}
