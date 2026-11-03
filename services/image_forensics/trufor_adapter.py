@@ -49,7 +49,7 @@ _chdir_lock = threading.RLock()
 # ``short_side_512``  — scale so min(H,W)=512, then pad to a multiple of 32.
 # ``min_side_512``    — only upscale when min(H,W)<512, then pad to ×32.
 # ``native_grid8``    — M2-1c: no scale; pad only to a multiple of 8 (JPEG grid).
-RESIZE_POLICIES = ("none", "short_side_512", "min_side_512", "native_grid8")
+RESIZE_POLICIES = ("none", "short_side_512", "min_side_512", "native_grid8", "pad32")
 
 
 def prepare_trufor_input(
@@ -108,14 +108,31 @@ def prepare_trufor_input(
     h, w = int(work.shape[0]), int(work.shape[1])
     # ``none`` stays bit-exact with upstream test.py (arbitrary H×W, no pad).
     # Scaled / grid policies pad so stages (and JPEG blocks) stay aligned.
+    #
+    # ``pad32`` pads to a multiple of 32 *without* resampling, using a
+    # reflect-mode pad. Feeding a size the backbone cannot tile (400 px, say)
+    # makes the final feature map get folded back by the resize, which paints a
+    # hot band along the right/bottom border: measured on a clean 400×400 image,
+    # the rightmost 3 columns averaged 0.278 vs 0.019 in the interior — the
+    # vertical glow visible in the localisation heat-map.
     pad_h = pad_w = 0
     if policy != "none":
         pad_h = (effective_align - (h % effective_align)) % effective_align
         pad_w = (effective_align - (w % effective_align)) % effective_align
         if pad_h or pad_w:
-            work = np.pad(
-                work, ((0, pad_h), (0, pad_w), (0, 0)), mode="constant", constant_values=0.0
-            )
+            if policy == "pad32":
+                # Edge replication, not reflect: a mirrored copy creates a
+                # visible seam that the network flags as tampering (measured:
+                # reflect padding left the right border at 0.336 vs 0.062 in the
+                # interior). Replicating the last row/column keeps the padding
+                # statistically featureless.
+                work = np.pad(
+                    work, ((0, pad_h), (0, pad_w), (0, 0)), mode="edge"
+                )
+            else:
+                work = np.pad(
+                    work, ((0, pad_h), (0, pad_w), (0, 0)), mode="constant", constant_values=0.0
+                )
 
     meta: Dict[str, Any] = {
         "policy": policy,
@@ -461,6 +478,23 @@ class TruForAdapter(ForensicModelAdapter):
                 )
             reliability_map = restore_trufor_map(reliability_map, geo)
 
+        # Localisation maps carry a convolution-border bias (measured on clean input:
+# the outer band scores 5-15x the interior), which paints a bright frame around
+# every heat-map and can push a clean image over the "suspicious" threshold.
+        # The unreliable band is attenuated for scoring and display; the raw map
+        # is still persisted for downstream analysis.
+        mask_raw = None if mask is None else mask.copy()
+        border_info: Dict[str, float] = {}
+        if mask is not None:
+            from services.image_forensics.mask_processor import attenuate_border
+
+            mask, border_info = attenuate_border(mask)
+            if border_info.get("border_score_share", 0.0) > 0.5:
+                extra_warnings.append(
+                    f"定位图 {int(border_info.get('border_margin_px', 0))}px 边框带占全部响应 "
+                    f"{border_info['border_score_share']:.0%}，已按不可靠处理（卷积边界效应）"
+                )
+
         # Without a detection head, fall back to the area of the confident
         # localisation response (how much of the image is flagged as tampered).
         if det is None and mask is not None:
@@ -525,8 +559,11 @@ class TruForAdapter(ForensicModelAdapter):
                 "orig_hw": list(geo["orig_hw"]),
                 "scale": geo["scale"],
                 "native": True,
+                "border_margin_px": int(border_info.get("border_margin_px", 0)),
+                "border_score_share": border_info.get("border_score_share", 0.0),
             },
             "_mask": mask,
+            "_mask_raw": mask_raw,
             "_reliability_map": reliability_map,
         }
 

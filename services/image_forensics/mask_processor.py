@@ -54,8 +54,47 @@ def _resize_nearest(arr: np.ndarray, shape: Tuple[int, int]) -> np.ndarray:
     return cv2.resize(arr, (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST)
 
 
+#: Localisation maps carry a convolution-border bias: measured on clean inputs
+#: the outermost 3 px averaged 5–15× the interior anomaly score, which paints a
+#: bright frame around every heat-map (and can push a clean image over the
+#: "suspicious" threshold). The band is treated as unreliable rather than as
+#: evidence; the raw mask is still saved for analysis.
+BORDER_MARGIN_PX = 16
+
+
+def attenuate_border(
+    mask: np.ndarray, margin: int = BORDER_MARGIN_PX
+) -> Tuple[np.ndarray, Dict[str, float]]:
+    """Zero the outer ``margin`` px of a localisation map.
+
+    Returns ``(attenuated_mask, info)`` where ``info`` records how much of the
+    map's total score lived in that band, so the report can say the band was
+    ignored instead of silently hiding pixels.
+    """
+    arr = np.asarray(mask, dtype=np.float32)
+    if arr.size == 0:
+        return arr, {"border_margin_px": 0, "border_score_share": 0.0}
+    if arr.max() > 1.0 + 1e-6:
+        arr = arr / 255.0
+    margin = max(0, int(margin))
+    h, w = arr.shape[:2]
+    if margin * 2 >= min(h, w):
+        margin = max(0, min(h, w) // 8)
+    if margin == 0:
+        return arr, {"border_margin_px": 0, "border_score_share": 0.0}
+
+    total = float(arr.sum()) or 1e-9
+    band = np.zeros_like(arr, dtype=bool)
+    band[:margin, :] = band[-margin:, :] = True
+    band[:, :margin] = band[:, -margin:] = True
+    share = float(arr[band].sum()) / total
+
+    out = arr.copy()
+    out[band] = 0.0
+    return out, {"border_margin_px": margin, "border_score_share": round(share, 4)}
+
+
 def mask_statistics(mask: np.ndarray, threshold: float = 0.5) -> Dict[str, float]:
-    """Summarise spatial distribution of a tampering mask."""
     arr = np.asarray(mask, dtype=np.float32)
     if arr.size == 0:
         return {

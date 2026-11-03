@@ -550,7 +550,17 @@ class ForensicAgent:
                 f"结果可信度约 {int(round(result.reliability_score * 100))}%。"
             )
             if result.localization_score >= 0.55 and result.tool != "effort":
-                description += " 并在画面中标出了可疑区域。"
+                # "标出了可疑区域" alone reads as "the whole image is 99 %
+                # suspicious". What the map actually says is "there is a small,
+                # high-confidence region" — the area is the honest qualifier.
+                area = float((result.metrics or {}).get("tampered_area_ratio") or 0.0)
+                if area > 0:
+                    description += (
+                        f" 在画面中标出了局部可疑区域（面积约 {area * 100:.1f}%），"
+                        "该比例反映区域大小，不代表整图嫌疑程度。"
+                    )
+                else:
+                    description += " 并在画面中标出了可疑区域。"
         if result.warnings:
             # Keep warnings readable; drop raw backend jargon when possible.
             readable = [w for w in result.warnings[:2] if "backend" not in w.lower()]

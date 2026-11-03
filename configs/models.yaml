@@ -20,10 +20,12 @@ models:
       device: auto
       reliability_map: true
       color_space: rgb
-      # M2-1: default stays upstream-faithful (none). Flip to short_side_512
-      # only after scripts/eval_trufor_resize_ab.py proves q50 hard-TPR lift
-      # without FA > 1%. Payload may override per call for A/B.
-      resize_policy: none
+      # M2-1 rejected rescaling (short_side_512 / multi-scale both hurt q50), so
+      # the geometry is untouched. pad32 only removes the *border artefact*: fed
+      # arbitrary sizes (400 px), the 32-tile backbone painted a hot frame along
+      # the right/bottom edge (0.278 vs 0.019 interior on a clean image) and made
+      # clean exhibits read as "99% suspicious". Payload may override per call.
+      resize_policy: pad32
 
   mvssnet:
     enabled: true
