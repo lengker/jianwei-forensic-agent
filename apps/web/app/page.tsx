@@ -664,8 +664,8 @@ export default function HomePage() {
                                   </td>
                                   <td className="tool-num">
                                     {contribution?.feature_only ? (
-                                      <span className="status-pill" title="未通过准入门禁，不参与融合">
-                                        仅展示
+                                      <span className="status-pill" title="辅助参考结果，不参与加权">
+                                        辅助参考
                                       </span>
                                     ) : contribution ? (
                                       contribution.weight.toFixed(2)
@@ -924,10 +924,10 @@ export default function HomePage() {
                       <div className="kv">
                         <span className="kv-key">
                           算子准入
-                          <div className="tool-meta">未过 gate 仅展示、不进融合</div>
+                          <div className="tool-meta">辅助参考结果，不参与加权</div>
                         </span>
                         <span className="kv-value" style={{ color: 'var(--amber)' }}>
-                          {result.fusion.gated_tools!.length} 仅展示
+                          {result.fusion.gated_tools!.length} 辅助参考
                         </span>
                       </div>
                     )}

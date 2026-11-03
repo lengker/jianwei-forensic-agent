@@ -383,7 +383,7 @@ def build_report(result: ForensicResult) -> Report:
             elif d.passed:
                 status = "通过"
             else:
-                status = "仅展示"
+                status = "辅助参考"
             gate_bullets.append(f"{tr.tool}：{status}" + (f"（{d.reason}）" if d.reason else ""))
             gate_rows.append(
                 {
@@ -437,7 +437,7 @@ def build_report(result: ForensicResult) -> Report:
     scope_bullets = [
         f"完整性摘要（manifest digest）：{manifest_digest or '（本任务未写入 manifest）'}",
         "适用边界：图像通道以 CASIA2 clean + jpeg_q50 为产品基线；"
-        "视频/音频未验证模态仅展示证据、强制 inconclusive；"
+        "视频/音频模态尚未标定，仅作为辅助参考并强制输出「无法判定」；"
         "AIGC 以 GenImage-tiny ≥224px 为标定。",
         "本报告不得替代有鉴定资质机构出具的鉴定意见。",
     ]

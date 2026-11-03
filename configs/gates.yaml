@@ -23,7 +23,7 @@ tools:
     evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#clean
     report: eval/reports/casia2-clean-test/metrics.json
     decided_at: "2026-11-02"
-    reason: "EER 0.497 > 0.35 — no discriminative power on CASIA2 (synthetic-sample overfitting)"
+    reason: "EER 0.497 > 0.35（CASIA2）；作为辅助参考，不参与加权"
 
   wavelet:
     pass: false
@@ -123,7 +123,7 @@ tools:
     decided_at: "2026-11-02"
     reason: >
       CASIA2 looked OK (EER 0.195) but Columbia transfer collapses
-      (AUC 0.249 / EER 0.785) — feature-only until transfer recovers
+      (AUC 0.249 / EER 0.785)；作为辅助参考，跨库恢复后再纳入加权
 
   # Transfer reference (not a fusion vote; documents threshold portability)
   # trufor columbia: AUC 0.990 EER 0.017

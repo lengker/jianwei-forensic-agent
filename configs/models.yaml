@@ -45,7 +45,7 @@ models:
 
   psccnet:
     enabled: true
-    weight: 0.0  # gated out 2026-11-02 · Columbia transfer EER 0.785 — feature-only
+    weight: 0.0  # 辅助参考（2026-11-02 · Columbia 迁移 EER 0.785），跨库恢复后再纳入加权
     backend: native
     repo: models/psccnet
     checkpoint: models/psccnet/checkpoint
@@ -81,7 +81,7 @@ models:
 
   fft:
     enabled: true
-    weight: 0.0  # gated out 2026-11-02 · CASIA2 EER 0.497 — feature-only
+    weight: 0.0  # 辅助参考（2026-11-02 · CASIA2 EER 0.497）
     backend: heuristic
     modality: image
     timeout_sec: 30
@@ -91,7 +91,7 @@ models:
 
   wavelet:
     enabled: true
-    weight: 0.0  # gated out 2026-11-02 · CASIA2 EER 0.517 — feature-only
+    weight: 0.0  # 辅助参考（2026-11-02 · CASIA2 EER 0.517）
     backend: heuristic
     modality: image
     timeout_sec: 30
@@ -100,7 +100,7 @@ models:
 
   noise:
     enabled: true
-    weight: 0.0  # gated out 2026-11-02 · CASIA2 EER 0.516 — feature-only
+    weight: 0.0  # 辅助参考（2026-11-02 · CASIA2 EER 0.516）
     backend: heuristic
     modality: image
     timeout_sec: 30

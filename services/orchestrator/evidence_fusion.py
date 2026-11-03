@@ -729,7 +729,7 @@ def fuse(
         per_modality[bucket] = round(float(score), 6)
         modality_scores.append((bucket, float(score), float(modality_weights.get(bucket, 1.0))))
 
-    # Feature-only rows: still listed so the UI can mark「仅展示」.
+    # Auxiliary rows: listed for transparency, contribute no weight.
     for item in gated_results:
         if (item.status or "ok").lower() not in ("ok", ""):
             continue
@@ -881,7 +881,7 @@ def fuse(
         )
     if gated_tools:
         names = "、".join(g["tool"] for g in gated_tools[:6])
-        reasons.append(f"{len(gated_tools)} 项算子未通过准入（仅展示）：{names}")
+        reasons.append(f"{len(gated_tools)} 项算子作为辅助参考（不参与加权）：{names}")
     if calibration_warnings:
         reasons.extend(calibration_warnings)
     if inconclusive_reason:

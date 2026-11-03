@@ -166,13 +166,13 @@ def render_prompt_view(digest: Dict[str, Any]) -> str:
     if digest.get("operators"):
         lines.append("各检验项结论：")
         for op in digest["operators"]:
-            scope = "（仅展示，未参与判定）" if op.get("feature_only") else ""
+            scope = "（辅助参考）" if op.get("feature_only") else ""
             lines.append(
                 f"- {op['label']}：伪造嫌疑 {op['fake_score']}，可信度 {op['reliability']}{scope}"
             )
     if digest.get("gated"):
         names = "、".join(item["label"] for item in digest["gated"])
-        lines.append(f"未通过准入、仅作展示的检验项：{names}")
+        lines.append(f"辅助参考项（不参与加权）：{names}")
     for conflict in digest.get("conflicts") or []:
         lines.append(f"证据分歧：{conflict.get('description')}（严重度 {conflict.get('severity')}）")
     return "\n".join(lines)
