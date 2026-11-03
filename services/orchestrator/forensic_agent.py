@@ -227,6 +227,30 @@ class ForensicAgent:
             data={"modality": modality.value},
         )
 
+        # Container vs extension: a file named *.jpg is frequently something
+        # else. Say it plainly — the whole compression history depends on it.
+        if getattr(self.media, "container_format", ""):
+            note = getattr(self.media, "format_note", "")
+            if getattr(self.media, "suffix_mismatch", False):
+                self._add_evidence(
+                    "容器格式与后缀不一致",
+                    note
+                    + "。压缩历史只能按实际容器判断，"
+                    + "JPEG 质量/双重压缩线索对该文件不适用。",
+                    level=EvidenceLevel.MEDIUM,
+                    data={
+                        "container_format": self.media.container_format,
+                        "suffix_mismatch": True,
+                    },
+                )
+            else:
+                self._add_evidence(
+                    "容器格式",
+                    f"实际容器格式为 {self.media.container_format}，与后缀一致。",
+                    level=EvidenceLevel.INFO,
+                    data={"container_format": self.media.container_format},
+                )
+
     def _prepare_payload(self) -> Dict[str, Any]:
         """Load the media into memory and detect faces."""
         payload: Dict[str, Any] = {}

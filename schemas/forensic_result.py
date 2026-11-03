@@ -78,6 +78,14 @@ class MediaMetadata(BaseModel):
     audio_channels: int = 0
     codec: str = ""
     sha256: str = ""
+    #: Container format decoded from the bytes (not from the filename). A file
+    #: named ``.jpg`` can perfectly well be a GIF — the evidence chain must say
+    #: what it actually is.
+    container_format: str = ""
+    #: True when the byte-level format disagrees with the filename suffix.
+    suffix_mismatch: bool = False
+    #: Human readable note about the mismatch, if any.
+    format_note: str = ""
     extra: Dict[str, Any] = Field(default_factory=dict)
 
 

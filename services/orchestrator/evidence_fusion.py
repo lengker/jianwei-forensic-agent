@@ -74,6 +74,10 @@ LOCALISATION_HEURISTIC_FACTOR = 0.5
 #: avoid treating a lossless original as "unknown encoding history".
 LOSSLESS_CONTAINERS = {"PNG", "TIFF", "TIF", "BMP"}
 
+#: Containers whose loss is palette/colour quantisation (GIF, WebP). The JPEG
+#: cues are blind to them, so they keep the conservative sensitivity.
+PALETTE_CONTAINERS = {"GIF", "WEBP"}
+
 
 def _settings_trust(backend: str) -> float:
     settings = get_settings()
@@ -376,8 +380,19 @@ def estimate_sensitivity(
                 axis = "container_lossless"
 
     if expected is None:
-        expected = float(cfg.get("unknown_quality_tpr", 0.0)) or None
-        matched = {"label": "编码史未知", "source": "conservative-fallback"}
+        # Palette / colour-quantised containers (GIF, WebP): JPEG quality and
+        # ghost analysis say nothing about them, so "encoding history unknown"
+        # was the wrong story — the loss is palette quantisation, which is not
+        # measurable by our JPEG cues and therefore stays conservative.
+        if container in PALETTE_CONTAINERS:
+            expected = float(cfg.get("unknown_quality_tpr", 0.0)) or None
+            matched = {
+                "label": f"{container} 调色板量化（无 JPEG 编码史）",
+                "source": "conservative<palette-container>",
+            }
+        else:
+            expected = float(cfg.get("unknown_quality_tpr", 0.0)) or None
+            matched = {"label": "编码史未知", "source": "conservative-fallback"}
 
     out = {
         "quality": quality,

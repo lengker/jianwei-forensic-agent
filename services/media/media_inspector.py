@@ -16,6 +16,11 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp", ".g
 VIDEO_SUFFIXES = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".mpg", ".mpeg", ".wmv", ".flv"}
 AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".amr"}
 
+#: Containers whose loss is palette/colour quantisation rather than DCT
+#: quantisation. JPEG quality / ghost analysis says nothing useful about them,
+#: which is why they get an explicit note instead of "encoding history unknown".
+PALETTE_FORMATS = {"GIF", "PNG8", "WEBP"}
+
 
 def identify_modality(path: Path, content_type: Optional[str] = None) -> Modality:
     """Determine whether a file is an image, a video or an audio file."""
@@ -93,6 +98,23 @@ def _fill_image_metadata(path: Path, metadata: MediaMetadata) -> None:
         metadata.extra["mode"] = img.mode
         if getattr(img, "is_animated", False):
             metadata.frame_count = getattr(img, "n_frames", 1)
+
+        # Trust the bytes, not the filename. A 227 KB file named *.jpg can be a
+        # 400x400 GIF — and then the whole compression history (JPEG quality,
+        # ghost analysis) has nothing to look at, so the verdict must say so
+        # instead of pretending the encoding history is merely "unknown".
+        actual = (img.format or "").upper()
+        metadata.container_format = actual
+        expected = path.suffix.lstrip(".").upper()
+        aliases = {"JPG": "JPEG", "TIF": "TIFF"}
+        expected = aliases.get(expected, expected)
+        if actual and expected and actual != expected:
+            metadata.suffix_mismatch = True
+            metadata.format_note = (
+                f"文件后缀为 .{path.suffix.lstrip('.')}，实际容器格式为 {actual}"
+                + ("（调色板量化，非 JPEG 编码史）" if actual in PALETTE_FORMATS else "")
+            )
+            metadata.mime_type = f"image/{actual.lower()}"
 
 
 def _fill_video_metadata(path: Path, metadata: MediaMetadata) -> None:
