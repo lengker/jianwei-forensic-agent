@@ -62,21 +62,35 @@ def test_fusion_separates_modalities():
 
 
 def test_conflict_detection():
+    """Conflicts are between operators that actually vote.
+
+    ``fft`` is gated (weight 0, 「仅展示」) so it can no longer manufacture a
+    conflict with a real operator — see tests/test_conflict_scope.py.
+    """
     results = [
         _tool("trufor", 0.95, reliability=0.9),
-        _tool("fft", 0.1, reliability=0.9),
+        _tool("mvssnet", 0.10, reliability=0.85),
     ]
     conflicts = policy.detect_conflicts(results)
     assert conflicts, "expected a conflict between contradicting tools"
     policy.resolve_conflicts(conflicts, results)
-    assert all(c["resolved"] for c in conflicts)
     assert conflicts[0]["resolution"]
+    # A disagreement stays a caveat; it is never auto-declared resolved.
+    assert conflicts[0]["resolved"] is False
+
+
+def test_gated_operator_cannot_manufacture_a_conflict():
+    results = [
+        _tool("trufor", 0.95, reliability=0.9),
+        _tool("fft", 0.1, reliability=0.9),
+    ]
+    assert policy.detect_conflicts(results) == []
 
 
 def test_no_conflict_when_agreeing():
     results = [
         _tool("trufor", 0.8, reliability=0.9),
-        _tool("fft", 0.75, reliability=0.9),
+        _tool("mvssnet", 0.75, reliability=0.9),
     ]
     assert policy.detect_conflicts(results) == []
 

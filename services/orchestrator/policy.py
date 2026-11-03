@@ -72,7 +72,16 @@ def risk_level(authenticity_score: float) -> str:
 
 
 def detect_conflicts(results: List[ToolResult]) -> List[Dict[str, Any]]:
-    """Find tools whose verdicts disagree beyond the configured gap."""
+    """Find *voting* operators whose verdicts disagree beyond the configured gap.
+
+    Only operators that actually carry weight into the decision may conflict:
+    gated operators (``weight = 0``, shown as「仅展示」) were excluded from fusion
+    precisely because they have no discriminative power, and conditioning
+    operators (``role="conditioning"``) never vote at all. Comparing them against
+    real evidence produced walls of meaningless conflicts — e.g.
+    "compression 判定 fake_score=0.00，mvssnet 判定 fake_score=1.00" — which made a
+    correctly-gated run look broken.
+    """
     settings = get_settings()
     config = settings.policy.get("conflict", {}) or {}
     gap = float(config.get("score_gap", 0.35))
@@ -80,7 +89,19 @@ def detect_conflicts(results: List[ToolResult]) -> List[Dict[str, Any]]:
     undecided = float(config.get("undecided_band", 0.08))
     agreement_floor = float(settings.thresholds.get("agreement_floor", 0.55))
 
-    usable = [r for r in results if is_usable(r)]
+    from services.core.gates import decide as gate_decide
+
+    def votes(result: ToolResult) -> bool:
+        if getattr(result, "role", "evidence") == "conditioning":
+            return False
+        if not is_usable(result):
+            return False
+        try:
+            return gate_decide(result.tool).passed
+        except Exception:  # pragma: no cover - registry hiccup
+            return True
+
+    usable = [r for r in results if votes(r)]
     conflicts: List[Dict[str, Any]] = []
     for i in range(len(usable)):
         for j in range(i + 1, len(usable)):
@@ -124,7 +145,13 @@ def detect_conflicts(results: List[ToolResult]) -> List[Dict[str, Any]]:
 
 
 def resolve_conflicts(conflicts: List[Dict[str, Any]], results: List[ToolResult]) -> None:
-    """Attach a resolution strategy to each conflict, in place."""
+    """Attach a resolution note to each conflict, in place.
+
+    The fusion is a *weighted mean* of calibrated scores, not "pick the most
+    reliable operator". Saying「以可靠性最高的 X 为主结论」asserted something the
+    pipeline never does, and in a forensic report that sentence reads as if one
+    model's opinion decided the case.
+    """
     by_tool = {r.tool: r for r in results}
     for conflict in conflicts:
         tools = conflict.get("tools", [])
@@ -133,12 +160,15 @@ def resolve_conflicts(conflicts: List[Dict[str, Any]], results: List[ToolResult]
             conflict["resolution"] = "无法自动判定，建议人工复核"
             continue
         best = max(involved, key=lambda r: (r.reliability_score, r.confidence))
+        worst = min(involved, key=lambda r: (r.reliability_score, r.confidence))
         conflict["resolution"] = (
-            f"以可靠性最高的 {best.tool} 为主结论"
-            f"（reliability={best.reliability_score:.2f}），其余结果作为佐证"
+            f"融合按「准入权重 × 可信度」加权计算，未采纳任何单一算子作为主结论；"
+            f"两项中 {best.tool}（可信度 {best.reliability_score:.2f}）权重高于 "
+            f"{worst.tool}（可信度 {worst.reliability_score:.2f}），"
+            f"该分歧已计入一致度并降低结论置信度，建议人工复核"
         )
-        conflict["resolved"] = True
-        conflict["primary_tool"] = best.tool
+        conflict["resolved"] = False  # never auto-resolved: it stays a caveat
+        conflict["primary_tool"] = ""
 
 
 def should_run_secondary(results: List[ToolResult]) -> bool:
