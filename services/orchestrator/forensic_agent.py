@@ -181,7 +181,7 @@ class ForensicAgent:
         from services.orchestrator.executor import release_memory
 
         release_memory()
-        return ForensicResult(
+        result = ForensicResult(
             job_id=self.job_id,
             status=JobStatus.COMPLETED,
             media=self.media,
@@ -193,6 +193,15 @@ class ForensicAgent:
             artifacts=artifacts,
             duration_ms=duration_ms,
         )
+        # Best-effort prose layer: it may only restate the numbers above, and any
+        # failure leaves the field empty instead of delaying the job further.
+        try:
+            from services.reasoning.narrator import narrate as _narrate
+
+            result.narrative = _narrate(result) or {}
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("narrative layer skipped: %s", exc)
+        return result
 
     # ------------------------------------------------------------------ #
     # steps

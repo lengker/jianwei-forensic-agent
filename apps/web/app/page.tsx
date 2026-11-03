@@ -395,6 +395,38 @@ export default function HomePage() {
                     </table>
                   </div>
                 ) : null}
+                {(() => {
+                  const n = result.narrative || {};
+                  const conclusion = n.conclusion || [];
+                  const groups: Array<{ title: string; lines: string[] }> = [
+                    { title: '一致性分析', lines: n.consistency || [] },
+                    { title: '局限与不确定性', lines: n.limitations || [] },
+                    { title: '建议的人工复核', lines: n.review_points || [] },
+                  ].filter((g) => g.lines.length > 0);
+                  if (conclusion.length === 0 && groups.length === 0) return null;
+                  return (
+                    <div className="sheet" style={{ marginBottom: 14, padding: '12px 14px', fontSize: 13 }}>
+                      <div style={{ fontWeight: 600, marginBottom: 8 }}>分析意见</div>
+                      <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.8 }}>
+                        {conclusion.map((line, index) => (
+                          <li key={`c-${index}`}>{line}</li>
+                        ))}
+                      </ul>
+                      {groups.map((group) => (
+                        <div key={group.title} style={{ marginTop: 10 }}>
+                          <div style={{ color: 'var(--teal)', fontWeight: 600, marginBottom: 4 }}>
+                            {group.title}
+                          </div>
+                          <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.8, color: 'var(--ink-2)' }}>
+                            {group.lines.map((line, index) => (
+                              <li key={`${group.title}-${index}`}>{line}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </>
             );
           })()}

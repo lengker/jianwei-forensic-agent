@@ -164,13 +164,16 @@ def build_report(result: ForensicResult) -> Report:
     # Optional prose layer: it may only restate the numbers above. Any failure
     # (no key, timeout, ungrounded sentence) falls back to the template text, so
     # the report never degrades in correctness — only in wording.
-    narrative: Dict[str, Any] = {}
-    try:
-        from services.reasoning.narrator import narrate as _narrate
+    # Reuse the narrative produced during the job; only call the layer again
+    # when the result predates it (old dumps, external callers).
+    narrative: Dict[str, Any] = dict(getattr(result, "narrative", None) or {})
+    if not narrative.get("conclusion"):
+        try:
+            from services.reasoning.narrator import narrate as _narrate
 
-        narrative = _narrate(result) or {}
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("narrative layer failed: %s", exc)
+            narrative = _narrate(result) or {}
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("narrative layer failed: %s", exc)
 
     if narrative.get("conclusion"):
         narrative_bullets: List[str] = []

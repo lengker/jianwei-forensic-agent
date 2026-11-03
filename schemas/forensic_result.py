@@ -233,6 +233,9 @@ class ForensicResult(BaseModel):
     timeline: List[Dict[str, Any]] = Field(default_factory=list)
     artifacts: Dict[str, str] = Field(default_factory=dict)
     report_uris: Dict[str, str] = Field(default_factory=dict)
+    #: Structured analysis narrative (conclusion / consistency / limitations /
+    #: review_points). Empty when the layer is disabled or unavailable.
+    narrative: Dict[str, Any] = Field(default_factory=dict)
     duration_ms: int = 0
     generated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 

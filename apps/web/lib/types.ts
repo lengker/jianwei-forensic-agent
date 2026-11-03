@@ -116,11 +116,19 @@ export interface FusionResult {
   confidence_reasons: string[];
 }
 
+export interface Narrative {
+  conclusion?: string[];
+  consistency?: string[];
+  limitations?: string[];
+  review_points?: string[];
+}
+
 export interface ForensicResult {
   job_id: string;
   status: JobStatus;
   media: MediaMetadata | null;
   fusion: FusionResult;
+  narrative?: Narrative;
   tool_results: ToolResult[];
   evidence: EvidenceItem[];
   conflicts: Conflict[];

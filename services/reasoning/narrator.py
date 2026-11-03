@@ -104,9 +104,9 @@ TERM_REWRITES = [
     (r"(?<=严重度\s)medium", "中等"),
     (r"(?<=严重度\s)high", "较高"),
     (r"(?<=严重度\s)low", "较低"),
-    (r"\bmedium\b", "中等"),
-    (r"\bhigh\b", "较高"),
-    (r"\blow\b", "较低"),
+    (r"(?<![A-Za-z])medium(?![A-Za-z])", "中等"),
+    (r"(?<![A-Za-z])high(?![A-Za-z])", "较高"),
+    (r"(?<![A-Za-z])low(?![A-Za-z])", "较低"),
 ]
 
 
@@ -174,7 +174,10 @@ def render_prompt_view(digest: Dict[str, Any]) -> str:
         names = "、".join(item["label"] for item in digest["gated"])
         lines.append(f"辅助参考项（不参与加权）：{names}")
     for conflict in digest.get("conflicts") or []:
-        lines.append(f"证据分歧：{conflict.get('description')}（严重度 {conflict.get('severity')}）")
+        labels = "、".join(conflict.get("labels") or [])
+        diff = conflict.get("diff")
+        suffix = f"，差值 {diff}" if diff is not None else ""
+        lines.append(f"证据分歧：{labels}{suffix}（严重度 {conflict.get('severity')}）")
     return "\n".join(lines)
 
 
@@ -273,11 +276,21 @@ def build_digest(result: ForensicResult) -> Dict[str, Any]:
         digest["missing"].append(
             {"tool": row.get("tool"), "status": row.get("status"), "reason": (row.get("reason") or "")[:80]}
         )
+    calibrated = {
+        str(op["tool"]): float(op["fake_score"]) for op in digest["operators"]
+    }
     for conflict in result.conflicts or []:
+        tools = list(getattr(conflict, "tools", []) or [])
+        values = [calibrated[t] for t in tools if t in calibrated]
+        # The stored description quotes *raw* operator scores while the narrative
+        # quotes calibrated ones — two different numbers for one operator reads as
+        # a contradiction. Emit the delta computed on the same scale instead.
+        diff = round(max(values) - min(values), 3) if len(values) >= 2 else None
         digest["conflicts"].append(
             {
-                "tools": list(getattr(conflict, "tools", []) or []),
-                "description": (getattr(conflict, "description", "") or "")[:160],
+                "tools": tools,
+                "labels": [TOOL_LABEL_CN.get(t, t) for t in tools],
+                "diff": diff,
                 "severity": getattr(conflict, "severity", ""),
             }
         )
