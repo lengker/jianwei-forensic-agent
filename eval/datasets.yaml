@@ -1,0 +1,103 @@
+# Evaluation corpora for the forensic platform.
+# Blobs live under eval/data/ (gitignored). Manifests under eval/manifests/ are committed.
+
+root: eval/data
+
+datasets:
+  # ---- local smoke (always available; NOT a substitute for real corpora) ----
+  local_smoke_tamper:
+    task: image_tamper
+    license: internal
+    citation: "apps/web/public/samples + scripts/make_samples.py"
+    local_dir: null  # resolved from repo samples
+    source: local_samples
+    notes: >
+      Tiny labelled set for harness smoke tests. Never cite these AUC numbers
+      as product quality.
+
+  local_smoke_aigc:
+    task: image_aigc
+    license: internal
+    citation: "CNNDetection examples + CIFAKE-style samples in public/samples"
+    local_dir: null
+    source: local_samples
+
+  # ---- image tampering (place under eval/data/<id>/ after fetch) ----
+  casia2:
+    task: image_tamper
+    license: research-only  # confirm before redistribution
+    citation: "CASIA Image Tampering Detection Evaluation Database v2.0"
+    local_dir: eval/data/casia2
+    fetch: manual
+    url_hint: "https://github.com/namtpham/casia2groundtruth"
+    splits: [dev, test, holdout]
+    target_n: {dev: 200, test: 200, holdout: 100}
+
+  columbia:
+    task: image_tamper
+    license: research-only
+    citation: "Columbia Uncompressed Image Splicing Detection Evaluation Dataset"
+    local_dir: eval/data/columbia
+    fetch: manual
+    url_hint: "https://www.ee.columbia.edu/ln/dvmm/downloads/authsplcuncmp/"
+    splits: [dev, test, holdout]
+    target_n: {dev: 100, test: 100, holdout: 40}
+
+  # ---- AIGC ----
+  cifake_hf:
+    task: image_aigc
+    license: mit  # CIFAR-10 MIT; Bird & Lotfi CIFAKE
+    citation: "Bird & Lotfi CIFAKE (HF mirror dragonintelligence/CIFAKE-image-dataset)"
+    local_dir: eval/data/cifake
+    fetch: huggingface
+    repo_id: "dragonintelligence/CIFAKE-image-dataset"
+    splits: [dev, test, holdout]
+    target_n: {dev: 200, test: 200, holdout: 100}
+
+  cocoglide:
+    task: image_tamper
+    license: research-only
+    citation: "CocoGlide — TruFor / GRIP-Unina (forged COCO composites)"
+    local_dir: eval/data/cocoglide
+    fetch: url
+    url_hint: "https://www.grip.unina.it/download/prog/TruFor/CocoGlide.zip"
+    splits: [dev, test, holdout]
+    target_n: {dev: 200, test: 200, holdout: 100}
+
+  genimage_tiny:
+    task: image_aigc
+    license: research-only
+    citation: "Tiny-GenImage (TheKernel01) — parquet subset of GenImage ~256px"
+    local_dir: eval/data/genimage_subset
+    fetch: huggingface
+    repo_id: "TheKernel01/Tiny-GenImage"
+    splits: [dev, test, holdout]
+    target_n: {dev: 200, test: 200, holdout: 100}
+
+  # ---- video / audio (stubs for later milestones) ----
+  celeb_df_v2:
+    task: video_deepfake
+    license: research-only
+    local_dir: eval/data/celeb_df_v2
+    fetch: manual
+    target_n: {dev: 200, test: 200, holdout: 100}
+
+  asvspoof2019_la:
+    task: audio_spoof
+    license: research-only
+    local_dir: eval/data/asvspoof2019_la
+    fetch: manual
+    target_n: {dev: 200, test: 200, holdout: 100}
+
+robustness_ops:
+  - {id: jpeg_q90, kind: jpeg, quality: 90}
+  - {id: jpeg_q80, kind: jpeg, quality: 80}
+  - {id: jpeg_q70, kind: jpeg, quality: 70}
+  - {id: jpeg_q60, kind: jpeg, quality: 60}
+  - {id: jpeg_q50, kind: jpeg, quality: 50}
+  - {id: scale_0_75, kind: scale, factor: 0.75}
+  - {id: scale_0_5, kind: scale, factor: 0.5}
+  - {id: scale_0_5_up, kind: scale_roundtrip, factor: 0.5}
+  - {id: crop_edge_90, kind: center_crop, keep: 0.9}
+  - {id: sharpen_light, kind: sharpen}
+  - {id: blur_light, kind: gaussian_blur, ksize: 3, sigma: 0.8}

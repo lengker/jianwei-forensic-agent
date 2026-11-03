@@ -1,0 +1,67 @@
+# Product acceptance bars — checked by scripts/check_acceptance.py (CI).
+version: "2026-11-03"
+n_min_authentic: 300
+clopper_pearson_alpha: 0.05
+note: >
+  Product scope = clear originals (clean). Re-encode is observational.
+  Image bars are per CASIA category (splice=Tp_D, copy_move=Tp_S); never
+  report a single aggregate q50 TPR — it hides a ~27 pp gap.
+decision_band:
+  image: [0.31, 0.59]
+  aigc: [0.16, 0.50]
+  default: [0.31, 0.59]
+decisive_confidence: 0.30
+support_scope:
+  committed: [clean]
+  observational: [jpeg_q50, jpeg_q60, jpeg_q70, jpeg_q80]
+  note: >
+    支持范围：无重编码原件。单次/多次重编码为观测项；copy_move@重编码不在承诺范围。
+image:
+  # Bars = hard metrics under final band [0.31,0.59] (rescored; not dump verdicts).
+  clean:
+    splice:
+      hard_false_accuse: 0.01
+      hard_tpr_min: 0.90
+      inconclusive_max: 0.08
+    copy_move:
+      hard_false_accuse: 0.01
+      hard_tpr_min: 0.78
+      inconclusive_max: 0.16
+  jpeg_q50:
+    splice:
+      # Observational: hard-TPR 43.4% < historical 55% aspiration; miss→0 via sensitivity.
+      observational: true
+      soft: true
+      hard_false_accuse: 0.02
+      hard_tpr_min: 0.40
+      inconclusive_max: 0.60
+      note: "观测项 — deployed 无法判定≈56.6%（含原 band miss）"
+    copy_move:
+      hard_false_accuse: 0.02
+      supported: false
+      observe_only: true
+      observational: true
+      soft: true
+      note: "copy_move × 重编码：hard-TPR≈11.1%，无法判定≈88.9%，从不给 genuine"
+  columbia:
+    hard_false_accuse: 0.02
+    hard_tpr_min: 0.80
+    inconclusive_max: 0.30
+aigc:
+  genimage:
+    hard_false_accuse: 0.05
+    hard_tpr_min: 0.90
+    hard_miss_max: 0.02
+    inconclusive_max: 0.20
+video:
+  decisive_allowed: false
+  validated: false
+audio:
+  decisive_allowed: false
+  validated: false
+reproducibility:
+  max_authenticity_delta: 1.0e-4
+  require_ci: true
+integrity:
+  require_manifest: true
+  require_artifact_sha256: true

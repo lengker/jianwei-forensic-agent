@@ -1,0 +1,249 @@
+# Operator admission gates. Fusion weight = 0 when fail.
+# Rule: fail if (EER > max_eer) OR (uniq_ratio < min_uniq_ratio).
+# Unevaluated tools keep models.yaml weight temporarily (see services.core.gates).
+version: "2026-11-02"
+rules:
+  max_eer: 0.35
+  min_uniq_ratio: 0.20
+note: >
+  local_smoke must never appear as evidence for a quality claim.
+  Fill heavy-model rows after CASIA2 clean-test reports land.
+
+tools:
+  fft:
+    pass: false
+    weight: 0.0
+    eer: 0.497
+    auc: 0.507
+    n: 1000
+    uniq: 820
+    uniq_ratio: 0.820
+    fpr: 0.498
+    fnr: 0.496
+    evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#clean
+    report: eval/reports/casia2-clean-test/metrics.json
+    decided_at: "2026-11-02"
+    reason: "EER 0.497 > 0.35 — no discriminative power on CASIA2 (synthetic-sample overfitting)"
+
+  wavelet:
+    pass: false
+    weight: 0.0
+    eer: 0.517
+    auc: 0.662
+    n: 1000
+    uniq: 254
+    uniq_ratio: 0.254
+    fpr: 0.324
+    fnr: 0.710
+    evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#clean
+    report: eval/reports/casia2-clean-test/metrics.json
+    decided_at: "2026-11-02"
+    reason: "EER 0.517 > 0.35 — coarse pseudo-signal, not evidence"
+
+  noise:
+    pass: false
+    weight: 0.0
+    eer: 0.516
+    auc: 0.568
+    n: 1000
+    uniq: 230
+    uniq_ratio: 0.230
+    fpr: 0.328
+    fnr: 0.704
+    evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#clean
+    report: eval/reports/casia2-clean-test/metrics.json
+    decided_at: "2026-11-02"
+    reason: "EER 0.516 > 0.35 — coarse pseudo-signal, not evidence"
+
+  trufor:
+    pass: true
+    weight: 1.4
+    eer: 0.091
+    auc: 0.971
+    n: 1000
+    uniq: 983
+    uniq_ratio: 0.983
+    fpr: 0.090
+    fnr: 0.092
+    evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#clean
+    report: eval/reports/casia2-trufor/metrics.json
+    decided_at: "2026-11-02"
+    reason: "CASIA2 clean-test EER 0.091 / AUC 0.971 — primary image evidence"
+
+  mvssnet:
+    pass: true
+    weight: 1.0
+    eer: 0.083
+    auc: 0.981
+    n: 1000
+    uniq: 984
+    uniq_ratio: 0.984
+    fpr: 0.082
+    fnr: 0.084
+    evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#clean
+    report: eval/reports/casia2-mvssnet/metrics.json
+    decided_at: "2026-11-02"
+    reason: "CASIA2 clean-test EER 0.083 / AUC 0.981 — primary image evidence"
+
+  catnet:
+    pass: false
+    weight: 0.0
+    validated: false
+    permanently_closed: true
+    auc: 0.617
+    n: 689
+    evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#jpeg_q50#Tp_S
+    report: eval/reports/casia2-catnet-tps-q50/solo_gate.json
+    decided_at: "2026-11-03"
+    reason: >
+      PERMANENT CLOSE: solo Tp_S@q50+Au AUC 0.617 < 0.80 and TPR@FA2% 10.1%
+      (need ≥40%); paired ΔTPR vs fused −25.7pp (CI excludes 0). Input-path
+      audit (jpeglib on native .jpg, file QT, no ephemeral re-encode) found no
+      feed error — specialty cohort still fails. Do not re-admit as conditional
+      operator. Prior mixed-set veto (AUC 0.646 / fused 31→27) remains on file.
+
+  psccnet:
+    pass: false
+    weight: 0.0
+    eer: 0.195
+    auc: 0.863
+    n: 1000
+    uniq: 987
+    uniq_ratio: 0.987
+    fpr: 0.194
+    fnr: 0.196
+    transfer:
+      columbia_test:
+        n: 121
+        auc: 0.249
+        eer: 0.785
+        report: eval/reports/columbia-transfer/metrics.json
+    evaluated_on: eval/manifests/images_tamper.jsonl#test#casia2#clean
+    report: eval/reports/casia2-psccnet/metrics.json
+    decided_at: "2026-11-02"
+    reason: >
+      CASIA2 looked OK (EER 0.195) but Columbia transfer collapses
+      (AUC 0.249 / EER 0.785) — feature-only until transfer recovers
+
+  # Transfer reference (not a fusion vote; documents threshold portability)
+  # trufor columbia: AUC 0.990 EER 0.017
+  # mvssnet columbia: AUC 0.955 EER 0.083
+
+  univfd:
+    pass: true
+    weight: 1.4
+    eer: 0.166
+    uniq_ratio: 0.997
+    n: 362
+    auc: 0.903
+    validated: true
+    evaluated_on: eval/manifests/images_aigc.jsonl#test#genimage_tiny#clean
+    report: eval/reports/genimage-aigc-clean/metrics.json
+    decided_at: "2026-11-02"
+    reason: "GenImage-tiny ≥224px clean-test EER 0.166 / AUC 0.903 — third AIGC vote"
+
+  effort:
+    pass: true
+    weight: 1.5
+    eer: 0.036
+    uniq_ratio: 0.497
+    n: 362
+    auc: 0.993
+    validated: true
+    evaluated_on: eval/manifests/images_aigc.jsonl#test#genimage_tiny#clean
+    report: eval/reports/genimage-aigc-clean/metrics.json
+    decided_at: "2026-11-02"
+    reason: "GenImage-tiny ≥224px recovers Effort (EER 0.036 / AUC 0.993); CIFAKE 32px was OOD"
+
+  npr:
+    pass: true
+    weight: 1.35
+    eer: 0.213
+    uniq_ratio: 0.318
+    n: 362
+    auc: 0.881
+    validated: true
+    evaluated_on: eval/manifests/images_aigc.jsonl#test#genimage_tiny#clean
+    report: eval/reports/genimage-aigc-clean/metrics.json
+    decided_at: "2026-11-02"
+    reason: "GenImage-tiny clean-test EER 0.213 / AUC 0.881 — usable but weaker than Effort"
+
+  deepfakebench:
+    pass: true
+    weight: 1.3
+    validated: false
+    reason: "no real-corpus video eval yet — modality marked unvalidated"
+
+  optical_flow:
+    pass: true
+    weight: 0.7
+    validated: false
+    reason: "no real-corpus video eval yet"
+
+  temporal_consistency:
+    pass: true
+    weight: 0.8
+    validated: false
+    reason: "no real-corpus video eval yet"
+
+  rppg:
+    pass: true
+    weight: 1.1
+    validated: false
+    reason: "no real-corpus physiological eval yet"
+
+  pyvhr:
+    pass: true
+    weight: 0.7
+    validated: false
+    reason: "no real-corpus physiological eval yet"
+
+  aasist:
+    pass: true
+    weight: 1.2
+    validated: false
+    reason: "no real-corpus audio eval yet — modality marked unvalidated"
+
+  spectrogram:
+    pass: true
+    weight: 0.5
+    validated: false
+    reason: "no real-corpus audio eval yet"
+
+  geometry_cue:
+    pass: true
+    weight: 0.0
+    auc: 0.785
+    threshold: 0.5784
+    tpr: 0.3633
+    fpr: 0.0800
+    validated: true
+    evaluated_on: eval/manifests/geometry_axis.jsonl
+    report: eval/reports/geometry-axis/metrics.json
+    decided_at: "2026-11-02"
+    reason: >
+      F-1 bas_phase_scan AUC 0.785; operating point at FPR≤8% →
+      thr=0.5784 tpr=0.3633 fpr=0.0800
+
+# Modality-level validation flags (raise decisive confidence when false).
+modalities:
+  image:
+    validated: true
+    decisive_allowed: true
+    note: "CASIA2 clean + Columbia transfer for TruFor/MVSS"
+  aigc:
+    validated: true
+    decisive_allowed: true
+    note: "GenImage-tiny ≥224px: Effort/NPR/UnivFD gated; Effort no longer random"
+  video:
+    validated: false
+    decisive_allowed: false
+    note: "Celeb-DF / DFDC not indexed — 含视频模态时强制 inconclusive"
+  audio:
+    validated: false
+    decisive_allowed: false
+    note: "ASVspoof not indexed — 含音频模态时强制 inconclusive"
+  physiological:
+    validated: false
+    decisive_allowed: false
+    note: "no real deepfake-video rPPG corpus yet"

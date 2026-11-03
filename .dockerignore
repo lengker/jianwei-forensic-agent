@@ -1,0 +1,52 @@
+# Build context is the repository root (see infra/docker-compose.yml).
+# Without this file `docker build` ships the whole tree — eval corpora, model
+# weights, caches and git history — which is several GB per build.
+
+# --- datasets and derived variants (gitignored, multi-GB) ---
+eval/data/
+eval/derived/
+eval/reports/
+eval/manifests/*.jsonl
+
+# --- model weights: mounted read-only at runtime, never baked into the image ---
+models/
+
+# --- runtime state ---
+data/
+.cache/
+artifacts/
+*.db
+*.sqlite3
+logs/
+tmp/
+
+# --- python / node tooling ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+node_modules/
+.next/
+out/
+coverage/
+htmlcov/
+.pnpm-store/
+
+# --- vcs / editor / os ---
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- docs & samples not needed at runtime ---
+docs/
+samples/
+*.md
+!README.md

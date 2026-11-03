@@ -1,0 +1,65 @@
+# Agent orchestration policy: which operators run for each modality and the
+# rules used for secondary validation / conflict handling.
+
+plan:
+  image:
+    # fft/wavelet/noise/pscc gated out — keep them optional only as feature-only.
+    # compression is a conditioning operator: it never votes, it tells the fusion
+    # how degraded the input is so the localisers can be down-weighted.
+    required: [trufor, mvssnet]
+    optional: [compression, psccnet, fft, wavelet, noise]
+  video:
+    required: [deepfakebench, face_tracking]
+    optional: [rppg, pyvhr, optical_flow, temporal_consistency, trufor, fft]
+  audio:
+    required: [aasist]
+    optional: [spectrogram]
+  av:
+    required: [aasist, deepfakebench]
+    optional: [rppg, pyvhr, optical_flow, temporal_consistency, spectrogram]
+
+  # AIGC generation detection — whole-image generative-model detection.
+  # Kept separate from tampering forensics so the UI can choose a mission.
+  aigc_image:
+    # Effort / NPR / UnivFD — three independent AIGC detectors.
+    # TruFor remains optional for surreal OOD localisation.
+    # compression: generated images usually carry no camera CFA / JPEG history,
+    # which the profile reports as a usable side signal.
+    required: [effort, npr, univfd]
+    optional: [trufor, mvssnet, compression]
+  aigc_video:
+    required: [effort, npr, univfd]
+    optional: [trufor]
+
+# When a required operator fails, the job is marked failed instead of degraded.
+fail_on_required_error: false
+
+# Secondary validation: re-run extra models when the first wave is ambiguous.
+secondary_validation:
+  enabled: true
+  # If the fake score of the primary wave falls inside this band, run extra models.
+  ambiguous_band: [0.35, 0.65]
+  # Cross-check models used for the second wave, per modality.
+  cross_check:
+    # Only operators that can consume the modality: planning an image-only
+    # localiser for a video does not add a cross-check, it adds a guaranteed
+    # ValueError to the evidence chain.
+    image: [mvssnet, psccnet, wavelet]
+    video: [psccnet, pyvhr, optical_flow]
+    audio: [spectrogram]
+    av: [pyvhr, optical_flow, spectrogram]
+  # Max number of cross-check tools to add.
+  max_extra_tools: 2
+
+# Conflict analysis.
+conflict:
+  # Score difference above which two tools are considered to disagree.
+  score_gap: 0.35
+  severity_high_gap: 0.55
+  # If a tool's fake score is near 0.5 it is treated as "undecided" instead of conflict.
+  undecided_band: 0.08
+
+# Evidence chain formatting.
+evidence:
+  max_items: 200
+  include_data: true

@@ -1,0 +1,45 @@
+# Runtime configuration.
+
+host: 0.0.0.0
+port: 8000
+reload: false
+
+# Maximum upload size in megabytes.
+max_upload_mb: 512
+
+# Device resolution for torch: auto | cpu | cuda | mps
+# ``auto`` picks CUDA when torch reports an available GPU.
+device: auto
+
+# Use Celery + Redis for the task queue. When false the API runs jobs inline
+# in a background thread pool (single-node dev mode).
+use_queue: true
+redis_url: redis://localhost:6379/0
+celery_queue: forensic
+
+# Worker concurrency.
+# The models are heavy; one worker per GPU keeps the VRAM in range.
+worker_concurrency: 2
+
+# Video frame sampling.
+# 8 fps is a good compromise: enough temporal resolution for rPPG and
+# optical-flow analysis while keeping the per-frame model cost bounded.
+frame_sample_fps: 8.0
+max_frames: 300
+max_face_frames: 180
+
+# Face detection.
+# insightface | haarcascade | auto
+# ``insightface`` needs the buffalo_l bundle (scripts/fetch_insightface.py).
+face_detector: insightface
+face_min_confidence: 0.5
+
+# Artifact storage.
+artifact_dir: data/artifacts
+retention_days: 7
+
+cors_origins:
+  - "*"
+
+log_level: INFO
+log_format: json

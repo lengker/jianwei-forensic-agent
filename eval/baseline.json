@@ -1,0 +1,41 @@
+{
+  "version": "2026-11-02",
+  "operator_set": ["trufor", "mvssnet", "compression", "effort", "npr", "univfd"],
+  "git_rev_note": "pin at acceptance; refresh after each green Done-row",
+  "image": {
+    "casia2_clean": {
+      "hard_false_accuse": 0.002,
+      "hard_tpr": 0.864,
+      "hard_miss": 0.034,
+      "inconclusive_rate": 0.086,
+      "n_authentic": 500,
+      "source": "eval/reports/casia2-cond-e2e-clean + operating-point band [0.31,0.59]"
+    },
+    "casia2_jpeg_q50": {
+      "hard_false_accuse": 0.008,
+      "hard_tpr": 0.312,
+      "hard_miss": 0.246,
+      "inconclusive_rate": 0.292,
+      "n_authentic": 500,
+      "source": "eval/reports/casia2-cond-e2e-jpeg_q50-full",
+      "note": "Done target TPR≥0.60 unmet — CAT-Net B1 pending"
+    }
+  },
+  "aigc": {
+    "genimage_tiny_test": {
+      "hard_false_accuse": 0.0104,
+      "hard_tpr": 0.9467,
+      "hard_miss": 0.0059,
+      "inconclusive_rate": 0.1326,
+      "n_authentic": 193,
+      "n_manipulated": 169,
+      "band": [0.16, 0.50],
+      "source": "eval/reports/genimage-aigc-e2e-full",
+      "thresholds": "genimage_tiny#dev isotonic FPR≈5%"
+    }
+  },
+  "channels": {
+    "video": {"validated": false, "decisive_allowed": false},
+    "audio": {"validated": false, "decisive_allowed": false}
+  }
+}

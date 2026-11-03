@@ -1,0 +1,97 @@
+version: '2026-11-02'
+fitted_on: eval/manifests/images_aigc.jsonl#dev#genimage_tiny
+fitted_on_list:
+- none
+- eval/manifests/images_tamper.jsonl#dev#casia2
+- eval/manifests/images_aigc.jsonl#dev#genimage_tiny
+note: Gate-first. No entry with EER>0.35 may have calibrated:true.
+tools:
+  fft:
+    method: identity
+    calibrated: false
+    eer_at_fit: 0.497
+    uniq_at_fit: 820
+    n: 1000
+    reason: gate FAIL — refused calibration
+  wavelet:
+    method: identity
+    calibrated: false
+    eer_at_fit: 0.517
+    uniq_at_fit: 254
+    n: 1000
+    reason: gate FAIL — refused calibration
+  noise:
+    method: identity
+    calibrated: false
+    eer_at_fit: 0.516
+    uniq_at_fit: 230
+    n: 1000
+    reason: gate FAIL — refused calibration
+  trufor:
+    method: isotonic
+    file: configs/isotonic/trufor.json
+    calibrated: true
+    n: 1000
+    auc: 0.96288
+    eer_at_fit: 0.093
+    uniq_at_fit: 959
+    brier: 0.06190969012519224
+    reliability_curve: eval/reports/calibration/trufor_reliability.json
+    reliability_png: eval/reports/calibration/trufor_reliability.png
+    threshold_fpr5: 0.525
+  mvssnet:
+    method: isotonic
+    file: configs/isotonic/mvssnet.json
+    calibrated: true
+    n: 1000
+    auc: 0.983264
+    eer_at_fit: 0.081
+    uniq_at_fit: 975
+    brier: 0.04580656755749685
+    reliability_curve: eval/reports/calibration/mvssnet_reliability.json
+    reliability_png: eval/reports/calibration/mvssnet_reliability.png
+    threshold_fpr5: 0.5
+  psccnet:
+    method: identity
+    calibrated: false
+    eer_at_fit: 0.195
+    uniq_at_fit: 987
+    n: 1000
+    auc: 0.863
+    reason: gate FAIL after Columbia transfer collapse — calibration stripped
+  effort:
+    method: isotonic
+    file: configs/isotonic/effort.json
+    calibrated: true
+    n: 361
+    auc: 0.9978784897306604
+    eer_at_fit: 0.022198991513958922
+    uniq_at_fit: 181
+    brier: 0.014312096029547552
+    reliability_curve: eval/reports/calibration/effort_reliability.json
+    reliability_png: eval/reports/calibration/effort_reliability.png
+    threshold_fpr5: 0.15
+  npr:
+    method: isotonic
+    file: configs/isotonic/npr.json
+    calibrated: true
+    n: 361
+    auc: 0.8431927192227279
+    eer_at_fit: 0.23817796089041937
+    uniq_at_fit: 101
+    brier: 0.15014463210825643
+    reliability_curve: eval/reports/calibration/npr_reliability.json
+    reliability_png: eval/reports/calibration/npr_reliability.png
+    threshold_fpr5: 0.5833333333333334
+  univfd:
+    method: isotonic
+    file: configs/isotonic/univfd.json
+    calibrated: true
+    n: 361
+    auc: 0.9124031484442258
+    eer_at_fit: 0.16071208953388266
+    uniq_at_fit: 361
+    brier: 0.10562041706673865
+    reliability_curve: eval/reports/calibration/univfd_reliability.json
+    reliability_png: eval/reports/calibration/univfd_reliability.png
+    threshold_fpr5: 0.6046511627906977

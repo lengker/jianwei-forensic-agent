@@ -1,0 +1,216 @@
+# Forensic model registry.
+#
+# backend:
+#   native    -> load the real upstream network (requires vendored repo + weights)
+#   heuristic -> deterministic signal-processing fallback, no weights required
+#
+# weight: relative importance in the final score fusion.
+
+models:
+  # ---------------- image forensics ---------------- #
+  trufor:
+    enabled: true
+    weight: 1.4
+    backend: native
+    repo: models/trufor/TruFor_train_test
+    checkpoint: models/trufor/TruFor_train_test/pretrained_models/weights/trufor.pth.tar
+    modality: image
+    timeout_sec: 180
+    options:
+      device: auto
+      reliability_map: true
+      color_space: rgb
+      # M2-1: default stays upstream-faithful (none). Flip to short_side_512
+      # only after scripts/eval_trufor_resize_ab.py proves q50 hard-TPR lift
+      # without FA > 1%. Payload may override per call for A/B.
+      resize_policy: none
+
+  mvssnet:
+    enabled: true
+    weight: 1.0
+    backend: native
+    repo: models/mvssnet
+    checkpoint: models/mvssnet/ckpt/mvssnet_casia.pt
+    modality: image
+    timeout_sec: 120
+    options:
+      # M2-1b: default single 512 (upstream). Flip to multi only after
+      # scripts/eval_mvss_multiscale_ab.py proves q50 hard-TPR lift, FA≤1%.
+      scale_policy: single
+      input_size: 512
+      multi_scales: [384, 512, 768]
+      scale_fuse: max
+
+  psccnet:
+    enabled: true
+    weight: 0.0  # gated out 2026-11-02 · Columbia transfer EER 0.785 — feature-only
+    backend: native
+    repo: models/psccnet
+    checkpoint: models/psccnet/checkpoint
+    modality: image
+    timeout_sec: 120
+
+  catnet:
+    enabled: false  # permanently closed 2026-11-03 — code retained
+    weight: 0.0
+    backend: native
+    repo: models/catnet
+    checkpoint: models/catnet/weights/CAT_full_v2.pth.tar
+    modality: image
+    timeout_sec: 120
+    options:
+      input_size: 1024  # max side; native 8-aligned canvas (do not force 512² pad)
+      # NOT in conditioning.conditioned_tools — JPEG-domain must not be quality-penalised.
+
+  # Compression / resampling history — a *conditioning* operator.
+  # It measures what happened to the file (real quantisation tables, JPEG
+  # ghosts, resampling periodicity, CFA residue) instead of voting. The fusion
+  # uses the profile to down-weight the localisers on degraded inputs, which is
+  # the measured failure mode: TruFor EER 0.091 clean -> 0.259 at JPEG q50.
+  compression:
+    enabled: true
+    weight: 0.0  # conditioning only, never votes
+    backend: heuristic
+    modality: image
+    timeout_sec: 60
+    options:
+      quality_sweep: [50, 55, 60, 65, 70, 75, 80, 85, 90, 95]
+      min_blocks: 64
+
+  fft:
+    enabled: true
+    weight: 0.0  # gated out 2026-11-02 · CASIA2 EER 0.497 — feature-only
+    backend: heuristic
+    modality: image
+    timeout_sec: 30
+    options:
+      high_freq_ratio_threshold: 0.42
+      block_size: 64
+
+  wavelet:
+    enabled: true
+    weight: 0.0  # gated out 2026-11-02 · CASIA2 EER 0.517 — feature-only
+    backend: heuristic
+    modality: image
+    timeout_sec: 30
+    options:
+      levels: 4
+
+  noise:
+    enabled: true
+    weight: 0.0  # gated out 2026-11-02 · CASIA2 EER 0.516 — feature-only
+    backend: heuristic
+    modality: image
+    timeout_sec: 30
+
+  # ---------------- AIGC generation detection ---------------- #
+  # Whole-image AI-generated content detector (Effort / GenImage).
+  # This is a different task from pixel-level tampering localisation.
+  effort:
+    enabled: true
+    weight: 1.5
+    backend: native
+    repo: models/deepfakebench
+    checkpoint: models/effort/weights/effort_genimage.pth
+    modality: image
+    timeout_sec: 180
+    options:
+      device: auto
+      config: models/deepfakebench/training/config/detector/effort.yaml
+      frame_budget: 6
+      multi_crop: true
+
+  # NPR: neighbouring-pixel residual detector (strong on upsampling artifacts).
+  npr:
+    enabled: true
+    weight: 1.35
+    backend: native
+    repo: models/npr
+    checkpoint: models/npr/weights/npr_aigibench.pth
+    modality: image
+    timeout_sec: 60
+    options:
+      device: auto
+      input_size: 256
+      frame_budget: 6
+
+  # UnivFD / UniversalFakeDetect (CLIP ViT-L/14 + linear head, AIGIBench).
+  univfd:
+    enabled: true
+    weight: 1.4
+    backend: native
+    repo: models/univfd
+    checkpoint: models/univfd/weights/univfd_aigibench.pth
+    modality: image
+    timeout_sec: 120
+    options:
+      device: auto
+      frame_budget: 6
+
+  # ---------------- video forensics ---------------- #
+  deepfakebench:
+    enabled: true
+    weight: 1.3
+    backend: native
+    repo: models/deepfakebench
+    checkpoint: models/deepfakebench/training/weights/xception_best.pth
+    modality: video
+    timeout_sec: 300
+    options:
+      frame_sample_fps: 2.0
+      max_frames: 300
+      resolution: 256
+
+  optical_flow:
+    enabled: true
+    weight: 0.7
+    backend: heuristic
+    modality: video
+    timeout_sec: 120
+
+  temporal_consistency:
+    enabled: true
+    weight: 0.8
+    backend: heuristic
+    modality: video
+    timeout_sec: 120
+
+  # ---------------- physiological ---------------- #
+  rppg:
+    enabled: true
+    weight: 1.1
+    backend: native
+    repo: models/rppg
+    checkpoint: models/rppg/final_model_release/UBFC-rPPG_DeepPhys.pth
+    modality: video
+    timeout_sec: 300
+    options:
+      fps: 30
+      method: pos
+
+  pyvhr:
+    enabled: true
+    weight: 0.7
+    backend: native
+    repo: models/rppg
+    modality: video
+    timeout_sec: 180
+    options:
+      methods: [chrom, pos]
+
+  # ---------------- audio forensics ---------------- #
+  aasist:
+    enabled: true
+    weight: 1.2
+    backend: native
+    repo: models/aasist
+    checkpoint: models/aasist/models/weights/AASIST.pth
+    modality: audio
+    timeout_sec: 120
+
+  spectrogram:
+    enabled: true
+    weight: 0.5
+    backend: heuristic
+    modality: audio
+    timeout_sec: 60

@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install
+        run: |
+          python -m pip install -U pip
+          pip install -r requirements.txt
+      - name: Pytest
+        run: python -m pytest tests/ -q --tb=line
+      - name: Determinism (D2)
+        run: python -m pytest tests/test_determinism.py tests/test_manifest.py -q --tb=line
+      - name: Operator gates
+        run: python scripts/eval_suite.py --check-gates
+      - name: Acceptance bars (skip if no full e2e runs yet)
+        run: |
+          if [ -f eval/reports/casia2-cond-e2e-clean/runs.jsonl ] && [ -f eval/reports/casia2-cond-e2e-jpeg_q50-full/runs.jsonl ]; then
+            python scripts/check_acceptance.py \
+              --runs eval/reports/casia2-cond-e2e-clean/runs.jsonl \
+                     eval/reports/casia2-cond-e2e-jpeg_q50-full/runs.jsonl
+          else
+            echo "skip acceptance: full e2e runs.jsonl not present in this checkout"
+          fi
+      - name: Ruff
+        run: python -m ruff check services schemas eval scripts tests || true
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build

@@ -1,0 +1,52 @@
+# GPU worker stack. Mount weights read-only; set OFFLINE=1 to ban runtime downloads.
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.api
+    environment:
+      - OFFLINE=1
+      - HOST=0.0.0.0
+      - API_KEY=${API_KEY:?set API_KEY for non-loopback}
+      - PYTHONHASHSEED=0
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../../models:/app/models:ro
+      - ../../configs:/app/configs:ro
+      - ../../data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.worker
+    environment:
+      - OFFLINE=1
+      - PYTHONHASHSEED=0
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - ../../models:/app/models:ro
+      - ../../configs:/app/configs:ro
+      - ../../data:/app/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_BASE=http://localhost:8000

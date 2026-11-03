@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Node
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Runtime data
+data/uploads/
+data/artifacts/
+data/results/
+!data/samples/
+
+# Eval corpora (manifests + scripts stay in git; blobs do not)
+eval/data/
+eval/derived/
+eval/reports/
+!eval/reports/.gitkeep
+!eval/baseline.json
+
+# Models / weights
+models/*
+!models/.gitkeep
+
+# Env
+.env
+.env.local
+
+# Local caches, bundled runtimes, scratch output
+# (.cache holds multi-GB wheels / HF blobs / playwright — never commit it)
+.cache/
+.runtime/
+.pnpm-store/
+*.log
+
+# Editors
+.idea/
+.vscode/
+*.swp
+.DS_Store

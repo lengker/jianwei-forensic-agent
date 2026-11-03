@@ -1,0 +1,117 @@
+name: forensic-agent-platform
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.api
+    environment:
+      - OFFLINE=1
+      - HF_HUB_OFFLINE=1
+      - HOST=0.0.0.0
+      - DEVICE=${DEVICE:-auto}
+      - USE_QUEUE=${USE_QUEUE:-false}
+      - REDIS_URL=redis://redis:6379/0
+      # Behind nginx the API sees the proxy's private IP, not loopback, so an
+      # empty key makes every upload a 403 (LocalOnlyWhenUnsecuredMiddleware).
+      # `HOST=0.0.0.0` also trips the lifespan guard, which refuses to start a
+      # non-loopback bind without a key — so fail here with a readable message
+      # instead of crash-looping the container. See docs/release-v1.md.
+      - HOST=0.0.0.0
+      - API_KEY=${API_KEY:?set API_KEY before starting (see docs/release-v1.md)}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-*}
+    volumes:
+      - forensic-data:/app/data
+      - ../models:/app/models:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.worker
+    environment:
+      - DEVICE=${DEVICE:-auto}
+      - USE_QUEUE=true
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_QUEUE=forensic
+    volumes:
+      - forensic-data:/app/data
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # GPU worker (requires the NVIDIA container runtime).
+  worker-gpu:
+    profiles: ["gpu"]
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.gpu
+    environment:
+      - DEVICE=cuda
+      - USE_QUEUE=true
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - forensic-data:/app/data
+      - ../models:/app/models:ro
+    depends_on:
+      - redis
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+    environment:
+      - API_BASE_URL=http://api:8000
+      - NEXT_PUBLIC_API_BASE_URL=
+      - NEXT_PUBLIC_WS_BASE_URL=
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+      - web
+    restart: unless-stopped
+
+volumes:
+  forensic-data:
+  redis-data:
