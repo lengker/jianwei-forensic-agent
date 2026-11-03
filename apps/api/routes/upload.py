@@ -35,9 +35,15 @@ async def upload(
     settings = settings_dep()
     storage = storage_dep()
 
-    # Sanitize: basename only (path traversal) + drop control chars.
-    filename = Path(file.filename or "upload.bin").name.replace("\x00", "")
-    if filename in ("", ".", "..") or "/" in filename or "\\" in filename:
+    # Sanitize: reject path separators outright (silently renaming the exhibit
+# would break the chain of custody), then drop control chars.
+    raw_name = (file.filename or "upload.bin").replace("\x00", "")
+    if "/" in raw_name or "\\" in raw_name or Path(raw_name).name != raw_name:
+        raise HTTPException(
+            status_code=400, detail="invalid filename: path separators are not allowed"
+        )
+    filename = raw_name
+    if filename in ("", ".", ".."):
         raise HTTPException(status_code=400, detail="invalid filename")
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:

@@ -176,6 +176,11 @@ class ForensicAgent:
                 "risk_level": fusion.risk_level.value,
             },
         )
+        # Free cached weights / CUDA blocks before the next job starts: on a
+        # 15 GB laptop the next AIGC run would otherwise hit `bad allocation`.
+        from services.orchestrator.executor import release_memory
+
+        release_memory()
         return ForensicResult(
             job_id=self.job_id,
             status=JobStatus.COMPLETED,

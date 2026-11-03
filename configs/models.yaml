@@ -118,6 +118,9 @@ models:
       device: auto
       config: models/deepfakebench/training/config/detector/effort.yaml
       frame_budget: 6
+      # CLIP-L/14 backbone: refuse to load below this much free host RAM instead
+      # of letting the allocation fail inside the process (see executor).
+      min_free_mb: 2600
       multi_crop: true
 
   # NPR: neighbouring-pixel residual detector (strong on upsampling artifacts).
@@ -133,6 +136,7 @@ models:
       device: auto
       input_size: 256
       frame_budget: 6
+      min_free_mb: 1800
 
   # UnivFD / UniversalFakeDetect (CLIP ViT-L/14 + linear head, AIGIBench).
   univfd:
@@ -146,6 +150,7 @@ models:
     options:
       device: auto
       frame_budget: 6
+      min_free_mb: 2600
 
   # ---------------- video forensics ---------------- #
   deepfakebench:

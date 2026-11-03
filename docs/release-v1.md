@@ -121,3 +121,30 @@ python scripts/eval_per_category.py <runs.jsonl> --json-out eval/reports/channel
 ```
 
 `share_quality_le_80 > 50%` → 启动 B2（方案见 `stop-rule-compression.md`）；否则 v1.0 口径长期有效，B2 永不做。
+
+---
+
+## 8. 本机全通道冒烟发现并修复的崩溃（2026-11-03）
+
+只测图像通道时一切正常；把四条通道 + 全部端点跑一遍，暴露出三个**让 API 进程直接消失**的问题。注意症状：进程死后所有请求都会经 Next 代理返回 `500 Internal Server Error`，很容易被误认为"接口 bug"，实际是上游已死。
+
+| # | 触发 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | AIGC 模式任务 | Effort(CLIP-L/14)+NPR+UnivFD 与图像算子同驻，主机可用内存不足 → `bad allocation` → 进程退出 | 原生算子串行化 (`HEAVY_CONCURRENCY=1`)；每算子内存下限 (`options.min_free_mb`：effort/univfd 2600、npr 1800、其余 1024)；`MemoryError`/`bad allocation` 收敛为 `status="failed"`；任务结束 `release_memory()` |
+| 2 | 音频任务 | librosa/numba 触发 `LLVM ERROR: Symbol not found: __svml_cosf16_ha` —— 这是 `abort()`，不是异常，`try/except` 抓不住 | librosa 改为 opt-in（`AUDIO_USE_LIBROSA=1` 或 `options.use_librosa`），默认走 numpy mel 回退 |
+| 3 | `GET /report/{job}` | `agreement is None`（可用算子 <2）时 HTML 模板 `{agreement:.3f}` 抛 `TypeError` | 先格式化成"不适用"再代入模板 |
+| 4 | 上传 `../../etc/passwd.png` | 用 `Path(name).name` 静默改名 —— 对取证不友好（证据链里名字被悄悄改掉） | 原名含路径分隔符直接 `400` |
+
+### 随时可复跑的验收冒烟
+
+```powershell
+python scripts\smoke_channels.py                     # 默认走 :3000（Next 代理，等价浏览器）
+python scripts\smoke_channels.py --base http://127.0.0.1:8000   # 直连 API
+```
+
+覆盖：health · models · AIGC 任务 · 视频 · 音频 · evidence · timeline · report · status · 415 · 400。缺媒体会自己合成（3 s mp4 / 2 s wav），不需要提交 fixture。**任一通道崩了都会在这里立刻现形**，不要再只测图像。
+
+### 仍需人工确认
+
+- `/health` 的 `catalog` 字段在两次冒烟里都读到 `None`（算子信息在 `models` 里），前端若依赖 `catalog` 需核对字段名。
+- Docker 侧仍未实跑（本机无 Docker Engine），`docs/release-v1.md` 第 1–4 节的容器冒烟待有 Docker 的机器执行。

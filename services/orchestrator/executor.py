@@ -11,6 +11,9 @@ the runaway thread is reaped by the interpreter when the inference returns.
 
 from __future__ import annotations
 
+import gc
+import os
+import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any, Callable, Dict, List, Optional
@@ -23,6 +26,75 @@ logger = get_logger(__name__)
 
 #: Default budget when a model spec does not define one.
 DEFAULT_TIMEOUT_SEC = 300.0
+
+#: Only one native (weight-loading) operator runs at a time. Loading Effort
+#: (CLIP-L/14) + NPR + UnivFD + TruFor + MVSS concurrently on a laptop exhausts
+#: host RAM and the process dies with `bad allocation`, which takes the whole
+#: API down rather than failing one operator.
+_HEAVY_LOCK = threading.Lock()
+
+#: Refuse to start a native operator when the host is this close to the edge.
+DEFAULT_MIN_FREE_MB = 1024
+
+
+def operator_min_free_mb(tool: str) -> int:
+    """Per-operator memory floor.
+
+    Big backbones declare their own footprint in ``configs/models.yaml``
+    (``options.min_free_mb``) — a CLIP-L/14 based detector needs ~2.5 GB while a
+    ResNet-based one is happy with 1 GB, and a single global floor either blocks
+    the small models or lets the big ones kill the process.
+    """
+    floor = min_free_mb()
+    try:
+        spec = get_settings().model(tool)
+        override = (getattr(spec, "options", None) or {}).get("min_free_mb")
+        if override is not None:
+            floor = max(floor, int(override))
+    except Exception:
+        pass
+    return floor
+
+
+def heavy_concurrency() -> int:
+    try:
+        return max(1, int(os.getenv("HEAVY_CONCURRENCY", "1")))
+    except (TypeError, ValueError):
+        return 1
+
+
+def min_free_mb() -> int:
+    try:
+        value = int(os.getenv("MIN_FREE_MB", str(DEFAULT_MIN_FREE_MB)))
+        return max(0, value)
+    except (TypeError, ValueError):
+        return DEFAULT_MIN_FREE_MB
+
+
+def available_mb() -> Optional[float]:
+    """Free physical memory in MB, or ``None`` when it cannot be measured."""
+    try:
+        import psutil
+
+        return psutil.virtual_memory().available / (1024 * 1024)
+    except Exception:  # pragma: no cover - psutil is an optional dependency
+        return None
+
+
+def release_memory() -> None:
+    """Drop cached allocations after a job so the next one can load weights."""
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            try:
+                torch.cuda.ipc_collect()
+            except Exception:  # pragma: no cover - older torch builds
+                pass
+    except Exception:
+        pass
 
 
 class OperatorContext:
@@ -110,7 +182,51 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
             adapter.retry_native()
 
     logger.info("operator %s starting (backend=%s)", tool, adapter.backend)
-    result = adapter.run(payload)
+
+    wants_native = adapter.backend == "native" or getattr(
+        getattr(adapter, "spec", None), "backend", None
+    ) == "native"
+
+    if wants_native:
+        free = available_mb()
+        floor = operator_min_free_mb(tool)
+        if free is not None and free < floor:
+            logger.warning(
+                "operator %s skipped: only %.0f MB free (< %d MB)", tool, free, floor
+            )
+            return ToolResult(
+                tool=tool,
+                modality=adapter.modality,
+                status="rejected_memory",
+                reliability_score=0.0,
+                warnings=[
+                    f"可用内存仅 {free:.0f} MB，低于下限 {floor} MB，已跳过该算子以避免进程被 OOM 终止"
+                ],
+            )
+
+    lock = _HEAVY_LOCK if wants_native and heavy_concurrency() == 1 else None
+    if lock is not None:
+        lock.acquire()
+    try:
+        result = adapter.run(payload)
+    except (MemoryError, RuntimeError) as exc:
+        message = str(exc)
+        fatal = isinstance(exc, MemoryError) or "alloc" in message.lower()
+        logger.error("operator %s crashed (%s): %s", tool, type(exc).__name__, message[:200])
+        return ToolResult(
+            tool=tool,
+            modality=adapter.modality,
+            status="failed",
+            reliability_score=0.0,
+            warnings=[
+                ("内存不足，算子执行失败（进程未受影响）：" if fatal else "算子执行异常：")
+                + message[:180]
+            ],
+        )
+    finally:
+        if lock is not None:
+            lock.release()
+
     logger.info(
         "operator %s finished: status=%s backend=%s fake=%.3f reliability=%.2f (%d ms)",
         tool,

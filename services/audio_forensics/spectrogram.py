@@ -14,9 +14,36 @@ logger = get_logger(__name__)
 # librosa is optional and can fail to initialise (numba/ABI issues); probe once.
 _LIBROSA_OK: Optional[bool] = None
 
+#: Opt-in switch. On this project's Windows + numpy 1.26 + Anaconda stack, the
+#: librosa/numba JIT aborts the interpreter with
+#: ``LLVM ERROR: Symbol not found: __svml_cosf16_ha`` — an abort, not an
+#: exception, so no try/except can contain it and the whole API process dies.
+#: The numpy mel fallback below is therefore the default; set
+#: ``options.use_librosa: true`` (or ``AUDIO_USE_LIBROSA=1``) only after
+#: verifying librosa works in *your* environment.
+def _librosa_enabled() -> bool:
+    import os
+
+    env = (os.getenv("AUDIO_USE_LIBROSA") or "").strip().lower()
+    if env in ("1", "true", "yes"):
+        return True
+    if env in ("0", "false", "no"):
+        return False
+    try:
+        from services.core.config import get_settings
+
+        spec = get_settings().model("spectrogram")
+        options = (getattr(spec, "options", None) or {}) if spec else {}
+        return bool(options.get("use_librosa", False))
+    except Exception:
+        return False
+
 
 def _librosa_available() -> bool:
     global _LIBROSA_OK
+    if not _librosa_enabled():
+        _LIBROSA_OK = False
+        return False
     if _LIBROSA_OK is None:
         try:
             import librosa

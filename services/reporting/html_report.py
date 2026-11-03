@@ -53,7 +53,7 @@ _TEMPLATE = """<!DOCTYPE html>
   <div class="card"><div class="label">真实性得分</div><div class="value">{authenticity:.3f}</div></div>
   <div class="card"><div class="label">风险等级</div><div class="value"><span class="badge b-{risk}">{risk_label}</span></div></div>
   <div class="card"><div class="label">结论置信度</div><div class="value">{confidence:.3f}</div></div>
-  <div class="card"><div class="label">跨算子一致性</div><div class="value">{agreement:.3f}</div></div>
+  <div class="card"><div class="label">跨算子一致性</div><div class="value">{agreement_text}</div></div>
 </div>
 
 {body}
@@ -82,6 +82,11 @@ def render(report: Report) -> str:
         )
 
     risk = report.fusion.risk_level.value
+    # ``agreement`` is None when fewer than two operators were usable: there is
+    # nothing to agree with. Formatting it directly crashed the HTML report
+    # endpoint with "unsupported format string passed to NoneType".
+    agreement = report.fusion.agreement
+    agreement_text = "不适用" if agreement is None else f"{float(agreement):.3f}"
     return _TEMPLATE.format(
         title=html.escape(report.title),
         job_id=html.escape(report.job_id),
@@ -90,7 +95,7 @@ def render(report: Report) -> str:
         risk=risk,
         risk_label=_risk_label(risk),
         confidence=report.fusion.authenticity_score_confidence,
-        agreement=report.fusion.agreement,
+        agreement_text=agreement_text,
         body="\n".join(parts),
         disclaimer=html.escape(report.disclaimer),
     )
