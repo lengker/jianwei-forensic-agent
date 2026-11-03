@@ -686,6 +686,21 @@ class ForensicAgent:
                     )
         self.timeline.sort(key=lambda item: item.get("time", 0.0))
 
+    @staticmethod
+    def _narrative_provenance() -> Dict[str, Any]:
+        """Machine-readable record of the prose layer (never shown to readers)."""
+        try:
+            from services.reasoning import llm_client
+
+            health = llm_client.health()
+            return {
+                "enabled": bool(health.get("enabled")),
+                "model": health.get("last_model"),
+                "chain": health.get("models", [])[:3],
+            }
+        except Exception:  # pragma: no cover - optional dependency
+            return {"enabled": False}
+
     def _write_integrity_manifest(self, results: List[ToolResult], fusion, started: float) -> None:
         """D1: persist sha256 manifest for inputs / weights / artefacts."""
         try:
@@ -725,6 +740,11 @@ class ForensicAgent:
                 extra={
                     "verdict": getattr(fusion, "verdict", None),
                     "authenticity_score": getattr(fusion, "authenticity_score", None),
+                    # Provenance for the prose layer lives here, machine-side:
+                    # the report body carries no attribution line, but the
+                    # evidence chain still records whether a narrative was
+                    # drafted and with which model id.
+                    "narrative": self._narrative_provenance(),
                 },
             )
             write_manifest(self.artifact_dir, manifest)

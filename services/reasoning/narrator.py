@@ -74,7 +74,122 @@ SYSTEM_PROMPT = (
 )
 
 
+#: Internal identifiers the report must never expose. A sentence that still
+#: carries one after substitution is dropped: "fake_score=0.956" and
+#: "out_of_support=true" are developer vocabulary, not forensic findings.
+INTERNAL_TOKEN_PATTERN = re.compile(
+    r"(fake_score|localization_score|reliability\s*=|expected_tpr|out_of_support|"
+    r"n_usable|n_planned|encode_generations|quality_estimate|quality_source|"
+    r"copy_move|splice|inconclusive|genuine|manipulated|json|trufor|mvssnet|"
+    r"psccnet|effort|univfd|npr|aasist|\bfft\b|wavelet|spectrogram)",
+    re.IGNORECASE,
+)
+
+#: Plain-language substitutions applied before the residual check.
+TERM_REWRITES = [
+    (r"inconclusive", "无法判定"),
+    (r"genuine", "未发现篡改证据"),
+    (r"manipulated", "检出篡改证据"),
+    (r"copy[_ ]?move", "复制粘贴"),
+    (r"splice", "拼接"),
+    (r"expected[_ ]?tpr", "参考检出率"),
+    (r"fake[_ ]?score", "伪造嫌疑"),
+    (r"reliability", "可信度"),
+    (r"n_usable", "可用检验项"),
+    (r"n_planned", "计划检验项"),
+    (r"quality_estimate", "估计质量"),
+    (r"encode_generations", "编码世代"),
+    (r"out_of_support", "超出支持范围"),
+    (r"JSON", "结构化结果"),
+    (r"(?<=严重度\s)medium", "中等"),
+    (r"(?<=严重度\s)high", "较高"),
+    (r"(?<=严重度\s)low", "较低"),
+    (r"\bmedium\b", "中等"),
+    (r"\bhigh\b", "较高"),
+    (r"\blow\b", "较低"),
+]
+
+
 def _num(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def render_prompt_view(digest: Dict[str, Any]) -> str:
+    """Chinese, jargon-free rendering of the digest for the prompt.
+
+    Feeding raw JSON invited the model to copy internal key names into the
+    report ("fake_score=0.956，expected_tpr 仅 0.111"). The prompt now carries
+    only what may legally appear in the text.
+    """
+    lines: List[str] = []
+    media = digest.get("media") or {}
+    lines.append(
+        f"检材：{media.get('width')}×{media.get('height')} 图像，容器 {media.get('container') or '未知'}"
+    )
+    lines.append(
+        f"综合判定：{VERDICT_TEXT.get(digest['verdict'], digest['verdict'])}；"
+        f"真实性得分 {digest['authenticity']}；结论置信度 {digest['confidence']}"
+    )
+    if digest.get("inconclusive_reason"):
+        lines.append(f"未能判定的原因：{digest['inconclusive_reason']}")
+    lines.append(
+        f"证据覆盖：{digest['n_usable']}/{digest['n_planned']} 项计划检验项产出可用证据"
+    )
+    agreement = digest.get("agreement")
+    lines.append(
+        "跨检验项一致度：不适用（可用项不足 2 项）" if agreement is None
+        else f"跨检验项一致度：{agreement}"
+    )
+    quality = digest.get("quality") or {}
+    if quality.get("quality_estimate"):
+        lines.append(
+            f"输入质量：估计质量 {quality.get('quality_estimate')}"
+            f"（来源 {quality.get('quality_source') or '未知'}），"
+            f"编码世代 {quality.get('encode_generations')}"
+        )
+    sensitivity = digest.get("sensitivity") or {}
+    if sensitivity.get("expected_tpr") is not None:
+        lines.append(
+            f"本类输入的参考检出率：{sensitivity.get('expected_tpr')}"
+            f"（{sensitivity.get('band_label') or ''}）"
+        )
+    rates = digest.get("category_rates") or {}
+    for key, label in (("splice", "拼接"), ("copy_move", "复制粘贴")):
+        entry = rates.get(key) or {}
+        if entry:
+            lines.append(
+                f"{label}类检出率：原件 {entry.get('clean')}，重编码 {entry.get('reencoded')}"
+            )
+    if digest.get("operators"):
+        lines.append("各检验项结论：")
+        for op in digest["operators"]:
+            scope = "（仅展示，未参与判定）" if op.get("feature_only") else ""
+            lines.append(
+                f"- {op['label']}：伪造嫌疑 {op['fake_score']}，可信度 {op['reliability']}{scope}"
+            )
+    if digest.get("gated"):
+        names = "、".join(item["label"] for item in digest["gated"])
+        lines.append(f"未通过准入、仅作展示的检验项：{names}")
+    for conflict in digest.get("conflicts") or []:
+        lines.append(f"证据分歧：{conflict.get('description')}（严重度 {conflict.get('severity')}）")
+    return "\n".join(lines)
+
+
+VERDICT_TEXT = {
+    "genuine": "未发现篡改证据",
+    "manipulated": "检出篡改证据",
+    "inconclusive": "证据不足，无法判定",
+}
+
+
+def _rewrite_terms(text: str) -> str:
+    cleaned = text
+    for pattern, replacement in TERM_REWRITES:
+        cleaned = re.sub(pattern, replacement, cleaned, flags=re.IGNORECASE)
+    return cleaned
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -140,7 +255,9 @@ def build_digest(result: ForensicResult) -> Dict[str, Any]:
                 "backend": row.get("backend") or "",
                 "fake_score": round(float(row.get("fake_score") or 0.0), 3),
                 "reliability": round(float(row.get("reliability") or 0.0), 3),
-                "weight": round(float(row.get("weight") or 0.0), 4),
+                # ``weight`` is deliberately omitted: the model cannot do
+                # weighted arithmetic reliably and every invented intermediate
+                # ("权重 1.2398") costs the whole sentence at the guard.
                 "feature_only": bool(row.get("feature_only", False)),
             }
         )
@@ -246,8 +363,11 @@ def _filter_lines(
     kept: List[str] = []
     dropped = 0
     for raw in lines:
-        text = _scrub(str(raw))
+        text = _scrub(_rewrite_terms(str(raw)))
         if not text or len(text) < 4:
+            dropped += 1
+            continue
+        if INTERNAL_TOKEN_PATTERN.search(text):
             dropped += 1
             continue
         if not _numbers_are_grounded(text, allowed):
@@ -281,9 +401,12 @@ def narrate(result: ForensicResult) -> Dict[str, Any]:
     digest = build_digest(result)
     allowed = _allowed_numbers(digest)
     user_prompt = (
-        "以下是检测系统的结构化结果，请据此撰写分析意见，严格按 JSON 输出。\n"
-        "数字必须来自这份 JSON。\n\n"
-        + json.dumps(digest, ensure_ascii=False, indent=1)
+        "以下是一份检验记录，请据此撰写分析意见。\n"
+        "输出必须是单个 json 对象，字段为 conclusion、consistency、limitations、"
+        "review_points，每个字段是字符串数组。\n"
+        "写作要求：全中文；只引用下面出现的数值且原样照抄；不要出现英文字段名、英文键名、"
+        "内部编号或任何工具名称；不要自行换算或加减乘除。\n\n"
+        + render_prompt_view(digest)
     )
     content = llm_client.complete(
         [

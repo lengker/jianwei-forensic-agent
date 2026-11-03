@@ -7,17 +7,29 @@
 #
 # Credentials come from the environment / .env (never from this file):
 #   LLM_API_KEY=sk-...
-#   LLM_BASE_URL=https://<gateway>/v1     # optional override
-#   LLM_MODEL=<model id>                  # optional override
+#   LLM_BASE_URL=<gateway>/v1     # optional override
+#   LLM_MODEL=<model id>          # optional override
 enabled: true
-base_url: "https://api.deepseek.com/v1"
-# Model id must match what the gateway exposes. Set it here or via LLM_MODEL.
-model: "deepseek-chat"
-# JSON mode keeps the parser honest; disable if the gateway rejects it.
+base_url: "https://maas.qianwenaiapi.com/compatible-mode/v1"
+# Model chain: the first id that the account can actually call wins. Gateways
+# list models that are not activated ("The product is not activated"), so a
+# fallback keeps the narrative working while the preferred model is provisioned.
+model: "vanchin/deepseek-v4.1-flash"
+fallback_models:
+  - "vanchin/deepseek-v4.1-flash-1017"
+  - "vanchin/deepseek-v4-pro"
+  - "qwen3.8-max"
+  - "qwen3.8-omni-flash"
+# JSON mode keeps the parser honest; some gateways reject it — the client retries
+# without the flag instead of losing the narrative.
 response_format: "json"
+# Reasoning-style models (Qwen3) spend >45 s "thinking" unless disabled: 9 s vs
+# timeout on the same prompt. Gateways that do not know the field ignore it.
+extra_body:
+  enable_thinking: false
 temperature: 0.2
-max_tokens: 900
-timeout_sec: 25
+max_tokens: 800
+timeout_sec: 45
 retries: 1
 # Sentences with unattributable numbers are dropped (never shown, never fixed up).
 grounding:

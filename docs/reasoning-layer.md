@@ -2,7 +2,9 @@
 
 > 作用：把「一堆算子分数 + 证据不足」变成一份可入库的分析意见。
 > 位置：`services/reasoning/`，注入到报告的「分析意见」小节。
-> 状态：代码已接入并通过测试；**当前 API key 在 DeepSeek 官方端点上返回 401**，需换成网关地址或新 key。
+> 状态：**已接通并跑通**（网关 `https://maas.qianwenaiapi.com/compatible-mode/v1`）。
+> 注意：账号下 `vanchin/deepseek-v4.1-flash` 等 DeepSeek 产品**未开通**（返回 400 The product is not activated），
+> 目前实际回答的是 `qwen3.8-max`；DeepSeek 开通后会自动切回（模型链按顺序尝试）。
 
 ## 1. 为什么需要它
 
@@ -31,14 +33,21 @@
 ```yaml
 # configs/reasoning.yaml（不含密钥）
 enabled: true
-base_url: "https://api.deepseek.com/v1"
-model: "deepseek-chat"     # 必须与网关实际模型 id 一致
+base_url: "https://maas.qianwenaiapi.com/compatible-mode/v1"
+model: "vanchin/deepseek-v4.1-flash"      # 首选；未开通时自动降级
+fallback_models: ["vanchin/deepseek-v4.1-flash-1017", "vanchin/deepseek-v4-pro",
+                  "qwen3.8-max", "qwen3.8-omni-flash"]
 response_format: "json"
-temperature: 0.2
-max_tokens: 900
-timeout_sec: 25
-retries: 1
+extra_body: {enable_thinking: false}      # 关键：否则单次调用 >45s 超时
+max_tokens: 800
+timeout_sec: 45
 ```
+
+### 两个实测坑
+
+1. **思考模式必须关掉**：Qwen3 默认先"想"一轮，同一提示 9s → >45s 超时（`enable_thinking: false`）。
+2. **网关会列出未开通的模型**：`/models` 有 100+ 个条目，但只有部分能调用；模型链按顺序 400 → 下一个，不会因为首选不可用而丢结果。
+3. **JSON 模式要求提示里出现 "json"**：Qwen 兼容模式会直接 400，客户端会在收到该错误后**去掉 `response_format` 重试一次**。
 
 密钥只走环境变量或 `.env`（已 gitignore）：
 
