@@ -181,6 +181,7 @@ def build_report(result: ForensicResult) -> Report:
             narrative_bullets.append(item)
         bodies: List[str] = []
         for key, title in (
+            ("localization_note", "可疑区域解读"),
             ("consistency", "一致性分析"),
             ("limitations", "局限与不确定性"),
             ("review_points", "建议的人工复核"),

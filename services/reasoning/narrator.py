@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from schemas.forensic_result import ForensicResult
@@ -173,6 +174,12 @@ def render_prompt_view(digest: Dict[str, Any]) -> str:
     if digest.get("gated"):
         names = "、".join(item["label"] for item in digest["gated"])
         lines.append(f"辅助参考项（不参与加权）：{names}")
+    for entry in digest.get("localization") or []:
+        edge = "（贴边，需考虑边界效应）" if entry.get("touches_edge") else ""
+        lines.append(
+            f"可疑区域（{entry['label']}）：位于画面{entry['position']}，"
+            f"面积约 {entry['area_pct']}%{edge}"
+        )
     for conflict in digest.get("conflicts") or []:
         labels = "、".join(conflict.get("labels") or [])
         diff = conflict.get("diff")
@@ -197,6 +204,80 @@ def _rewrite_terms(text: str) -> str:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _resolve_artifact(uri: Any) -> Optional[Path]:
+    """Map an artifact URI (``/artifacts/<job>/<file>``) back to a disk path."""
+    if not uri:
+        return None
+    raw = str(uri).replace("artifact://", "")
+    candidate = Path(raw)
+    if candidate.is_absolute() and candidate.exists():
+        return candidate
+    try:
+        from services.core.config import get_settings
+
+        artifact_dir = Path(getattr(get_settings(), "artifact_dir", "data/artifacts"))
+    except Exception:  # pragma: no cover
+        artifact_dir = Path("data/artifacts")
+    parts = [part for part in Path(raw).parts if part not in ("/", "\\")]
+    if "artifacts" in parts:
+        parts = parts[parts.index("artifacts") + 1:]
+    return artifact_dir.joinpath(*parts) if parts else None
+
+
+def _localization_digest(result: ForensicResult) -> List[Dict[str, Any]]:
+    """Where the flagged region is, in words a reader can check.
+
+    The heat-map is the least self-explanatory artefact in the report: a bright
+    blob says nothing about *where* it is or whether it sits on the frame edge.
+    Reading the mask is cheap, so the narrative gets position, area and border
+    share instead of a bare thumbnail.
+    """
+    entries: List[Dict[str, Any]] = []
+    for row in result.tool_results or []:
+        mask_uri = getattr(row, "mask_uri", None)
+        if not mask_uri:
+            continue
+        path = _resolve_artifact(mask_uri)
+        if path is None or not path.exists():
+            continue
+        try:
+            import cv2
+            import numpy as np
+
+            mask = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+            if mask is None or mask.size == 0:
+                continue
+            arr = mask.astype(np.float32) / 255.0
+            h, w = arr.shape[:2]
+            binary = arr >= 0.5
+            area = float(binary.mean())
+            if area <= 0:
+                continue
+            ys, xs = np.nonzero(binary)
+            cx, cy = float(xs.mean()) / w, float(ys.mean()) / h
+            regions: List[str] = []
+            regions.append("左" if cx < 0.4 else ("右" if cx > 0.6 else "中"))
+            regions.append("上" if cy < 0.4 else ("下" if cy > 0.6 else "中"))
+            entries.append(
+                {
+                    "tool": row.tool,
+                    "label": TOOL_LABEL_CN.get(str(row.tool), str(row.tool)),
+                    "area_pct": round(area * 100.0, 2),
+                    "position": "".join(regions),
+                    "centroid": [round(cx, 3), round(cy, 3)],
+                    "touches_edge": bool(
+                        binary[: max(1, h // 40)].any()
+                        or binary[-max(1, h // 40):].any()
+                        or binary[:, : max(1, w // 40)].any()
+                        or binary[:, -max(1, w // 40):].any()
+                    ),
+                }
+            )
+        except Exception:  # pragma: no cover - artefact may be missing
+            continue
+    return entries
 
 
 def build_digest(result: ForensicResult) -> Dict[str, Any]:
@@ -225,6 +306,7 @@ def build_digest(result: ForensicResult) -> Dict[str, Any]:
         "missing": [],
         "conflicts": [],
         "category_rates": {},
+        "localization": [],
     }
 
     quality = fusion.quality_profile or {}
@@ -279,6 +361,7 @@ def build_digest(result: ForensicResult) -> Dict[str, Any]:
     calibrated = {
         str(op["tool"]): float(op["fake_score"]) for op in digest["operators"]
     }
+    digest["localization"] = _localization_digest(result)
     for conflict in result.conflicts or []:
         tools = list(getattr(conflict, "tools", []) or [])
         values = [calibrated[t] for t in tools if t in calibrated]
@@ -402,9 +485,26 @@ def _parse_json(content: str) -> Optional[Dict[str, Any]]:
         return None
     try:
         payload = json.loads(text[start : end + 1])
+        if isinstance(payload, dict):
+            return payload
     except json.JSONDecodeError:
-        return None
-    return payload if isinstance(payload, dict) else None
+        pass
+
+    # A truncated answer (token budget) still contains complete sections; salvage
+    # them instead of throwing the whole narrative away.
+    salvaged: Dict[str, Any] = {}
+    for key in ("conclusion", "consistency", "localization_note", "limitations", "review_points"):
+        match = re.search(rf'"{key}"\s*:\s*\[(.*?)\]', text, re.S)
+        if not match:
+            continue
+        items = re.findall(r'"((?:[^"\\]|\\.)*)"', match.group(1))
+        if items:
+            salvaged[key] = [item.encode().decode("unicode_escape") if "\\u" in item else item
+                             for item in items]
+    if salvaged:
+        logger.info("reasoning: salvaged %d section(s) from truncated JSON", len(salvaged))
+        return salvaged
+    return None
 
 
 def narrate(result: ForensicResult) -> Dict[str, Any]:
@@ -436,7 +536,7 @@ def narrate(result: ForensicResult) -> Dict[str, Any]:
 
     out: Dict[str, Any] = {}
     dropped_total = 0
-    for key in ("conclusion", "consistency", "limitations", "review_points"):
+    for key in ("conclusion", "consistency", "localization_note", "limitations", "review_points"):
         lines, dropped = _filter_lines(payload.get(key), allowed, limit=4)
         dropped_total += dropped
         if lines:

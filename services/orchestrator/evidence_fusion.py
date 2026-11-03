@@ -860,10 +860,8 @@ def fuse(
                     f"{condition_factors_combined:.2f}"
                     + ("（已触达下限）" if floored else "")
                 )
-    if low_independence:
-        reasons.append(
-            f"可用算子仅 {len(evidence)} 项（<3），一致度不能当作独立交叉验证"
-        )
+    # ``low_independence`` stays in the structured payload (it lowers confidence
+    # and is shown as a badge), but the sentence was pure noise in the UI.
     unvalidated_modalities = (
         [b for b in sorted(active_buckets) if not modality_validated(b)]
         if has_unvalidated

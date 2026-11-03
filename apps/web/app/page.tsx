@@ -399,6 +399,7 @@ export default function HomePage() {
                   const n = result.narrative || {};
                   const conclusion = n.conclusion || [];
                   const groups: Array<{ title: string; lines: string[] }> = [
+                    { title: '可疑区域解读', lines: n.localization_note || [] },
                     { title: '一致性分析', lines: n.consistency || [] },
                     { title: '局限与不确定性', lines: n.limitations || [] },
                     { title: '建议的人工复核', lines: n.review_points || [] },

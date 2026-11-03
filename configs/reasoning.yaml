@@ -28,7 +28,7 @@ response_format: "json"
 extra_body:
   enable_thinking: false
 temperature: 0.2
-max_tokens: 800
+max_tokens: 1400
 timeout_sec: 45
 retries: 1
 # Sentences with unattributable numbers are dropped (never shown, never fixed up).

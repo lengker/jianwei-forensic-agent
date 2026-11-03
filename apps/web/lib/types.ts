@@ -118,6 +118,7 @@ export interface FusionResult {
 
 export interface Narrative {
   conclusion?: string[];
+  localization_note?: string[];
   consistency?: string[];
   limitations?: string[];
   review_points?: string[];
