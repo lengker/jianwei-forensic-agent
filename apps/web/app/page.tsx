@@ -177,6 +177,12 @@ export default function HomePage() {
     return null;
   }, [toolByName]);
 
+  const overlayTool = useMemo(() => {
+    const tools = (result?.tool_results || []).filter((t) => t.overlay_uri);
+    if (!tools.length) return null;
+    return tools[0];
+  }, [result]);
+
   const heatmapTool = useMemo(() => {
     for (const name of IMAGE_TOOLS) {
       if (toolByName[name]?.heatmap_uri) return toolByName[name];
@@ -622,14 +628,34 @@ export default function HomePage() {
                                 maskSrc={maskTool?.mask_uri ? artifactUrl(maskTool.mask_uri) : null}
                               />
                             </div>
-                            {heatmapTool?.heatmap_uri && (
+                            {(overlayTool?.overlay_uri || heatmapTool?.heatmap_uri) && (
                               <div>
                                 <div className="media-caption">
-                                  <span>可疑区域热力图 · {toolLabel(heatmapTool.tool)}</span>
-                                  <span>嫌疑 {suspicionText(heatmapTool.localization_score ?? 0)}</span>
+                                  <span>
+                                    {overlayTool
+                                      ? `可疑区域叠加 · ${toolLabel(overlayTool.tool)}`
+                                      : `可疑区域热力图 · ${toolLabel(heatmapTool!.tool)}`}
+                                  </span>
+                                  {overlayTool?.heatmap_uri && (
+                                    <a
+                                      href={artifactUrl(overlayTool.heatmap_uri)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      纯热力图
+                                    </a>
+                                  )}
+                                  {!overlayTool && heatmapTool?.heatmap_uri && (
+                                    <span>嫌疑 {suspicionText(heatmapTool.localization_score ?? 0)}</span>
+                                  )}
                                 </div>
                                 <div className="media-box">
-                                  <img src={artifactUrl(heatmapTool.heatmap_uri)} alt="篡改热力图" />
+                                  <img
+                                    src={artifactUrl(
+                                      (overlayTool?.overlay_uri || heatmapTool?.heatmap_uri) as string,
+                                    )}
+                                    alt="可疑区域"
+                                  />
                                 </div>
                               </div>
                             )}

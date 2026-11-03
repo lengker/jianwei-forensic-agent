@@ -175,10 +175,40 @@ def _artifact_uri(path: Path) -> str:
     return artifact_uri(path)
 
 
+def blend_overlay(image: np.ndarray, mask: np.ndarray, max_alpha: float = 0.62) -> np.ndarray:
+    """Blend a JET heat-map over the original pixels.
+
+    A bare heat-map is a blue field: the reader cannot tell what the photo shows,
+    let alone whether the flagged region lines up with a face, a text overlay or
+    a seam. The overlay keeps the original visible and tints only where the map
+    responds, with alpha following the score so calm areas stay clean.
+    """
+    import cv2
+
+    src = np.asarray(image)
+    if src.dtype != np.uint8:
+        src = np.clip(src * 255.0 if src.max() <= 1.0 + 1e-6 else src, 0, 255).astype(np.uint8)
+    if src.ndim == 2:
+        src = cv2.cvtColor(src, cv2.COLOR_GRAY2BGR)
+    arr = np.asarray(mask, dtype=np.float32)
+    if arr.max() > 1.0 + 1e-6:
+        arr = arr / 255.0
+    arr = np.clip(arr, 0.0, 1.0)
+    if arr.shape[:2] != src.shape[:2]:
+        arr = cv2.resize(arr, (src.shape[1], src.shape[0]), interpolation=cv2.INTER_LINEAR)
+    heat = cv2.applyColorMap((arr * 255).astype(np.uint8), cv2.COLORMAP_JET)
+    alpha = (arr * max_alpha)[..., None]
+    blended = src.astype(np.float32) * (1.0 - alpha) + heat.astype(np.float32) * alpha
+    return np.clip(blended, 0, 255).astype(np.uint8)
+
+
 def save_mask_artifacts(
-    mask: Optional[np.ndarray], out_dir: Path, stem: str
+    mask: Optional[np.ndarray],
+    out_dir: Path,
+    stem: str,
+    image: Optional[np.ndarray] = None,
 ) -> Dict[str, str]:
-    """Persist ``<stem>_mask.png`` and ``<stem>_heatmap.png``. Returns uri mapping."""
+    """Persist ``<stem>_mask.png``, ``_heatmap.png`` and (if ``image`` given) ``_overlay.png``."""
     import cv2
 
     out_dir = Path(out_dir)
@@ -201,6 +231,14 @@ def save_mask_artifacts(
     heat_path = out_dir / f"{stem}_heatmap.png"
     imwrite(heat_path, heat)
     artifacts["heatmap_uri"] = _artifact_uri(heat_path)
+
+    if image is not None:
+        overlay_path = out_dir / f"{stem}_overlay.png"
+        try:
+            imwrite(overlay_path, blend_overlay(image, arr))
+            artifacts["overlay_uri"] = _artifact_uri(overlay_path)
+        except Exception:  # pragma: no cover - overlay is cosmetic
+            pass
 
     return artifacts
 

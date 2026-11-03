@@ -179,6 +179,8 @@ class MVSSNetAdapter(ForensicModelAdapter):
             "confidence": clamp(fake * reliability),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "timeline": timeline,
             "metrics": {
@@ -272,7 +274,7 @@ class MVSSNetAdapter(ForensicModelAdapter):
         if out_dir is not None:
             from services.image_forensics.mask_processor import save_mask_artifacts
 
-            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "mvssnet"))
+            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "mvssnet"), image=rgb)
             mask_uri = uris.get("mask_uri")
             heatmap_uri = uris.get("heatmap_uri")
             artifacts.extend(uris.values())
@@ -285,6 +287,7 @@ class MVSSNetAdapter(ForensicModelAdapter):
             "confidence": clamp((0.5 * fake + 0.5 * peak) * 0.8),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "metrics": {
                 "mean_prob": round(fake, 6),
@@ -341,7 +344,7 @@ class MVSSNetAdapter(ForensicModelAdapter):
         if out_dir is not None:
             from services.image_forensics.mask_processor import save_mask_artifacts
 
-            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "mvssnet"))
+            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "mvssnet"), image=rgb)
             mask_uri = uris.get("mask_uri")
             heatmap_uri = uris.get("heatmap_uri")
             artifacts.extend(uris.values())
@@ -353,6 +356,7 @@ class MVSSNetAdapter(ForensicModelAdapter):
             "confidence": clamp(0.6 * fake + 0.4 * peak),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "warnings": ["MVSS-Net native weights unavailable; using multi-view heuristic"],
             "metrics": {"views": 4, "mean_prob": round(float(mask.mean()), 6)},

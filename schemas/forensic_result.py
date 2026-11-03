@@ -105,6 +105,8 @@ class ToolResult(BaseModel):
     confidence: float = 0.0
     mask_uri: Optional[str] = None
     heatmap_uri: Optional[str] = None
+    #: heat-map blended over the original pixels (what a reader can interpret)
+    overlay_uri: Optional[str] = None
     artifacts: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
     backend: str = ""

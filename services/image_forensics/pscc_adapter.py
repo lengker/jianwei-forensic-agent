@@ -217,6 +217,8 @@ class PSCCNetAdapter(ForensicModelAdapter):
             "confidence": clamp(fake * reliability),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "timeline": timeline,
             "metrics": {
@@ -307,7 +309,7 @@ class PSCCNetAdapter(ForensicModelAdapter):
         if out_dir is not None:
             from services.image_forensics.mask_processor import save_mask_artifacts
 
-            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "psccnet"))
+            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "psccnet"), image=rgb)
             mask_uri = uris.get("mask_uri")
             heatmap_uri = uris.get("heatmap_uri")
             artifacts.extend(uris.values())
@@ -324,6 +326,7 @@ class PSCCNetAdapter(ForensicModelAdapter):
             "confidence": clamp(score * (0.8 if localised else 0.72)),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "warnings": [] if localised else ["定位图对比度过低，仅给出整图分类判断"],
             "metrics": {
@@ -375,7 +378,7 @@ class PSCCNetAdapter(ForensicModelAdapter):
         if out_dir is not None:
             from services.image_forensics.mask_processor import save_mask_artifacts
 
-            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "psccnet"))
+            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "psccnet"), image=rgb)
             mask_uri = uris.get("mask_uri")
             heatmap_uri = uris.get("heatmap_uri")
             artifacts.extend(uris.values())
@@ -387,6 +390,7 @@ class PSCCNetAdapter(ForensicModelAdapter):
             "confidence": clamp(0.55 * fake + 0.45 * peak),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "warnings": ["PSCC-Net native weights unavailable; using correlation heuristic"],
             "metrics": {

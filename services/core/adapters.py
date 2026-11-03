@@ -212,10 +212,13 @@ class ForensicModelAdapter(ABC):
         artifacts = list(raw.get("artifacts") or [])
         mask_uri = raw.get("mask_uri")
         heatmap_uri = raw.get("heatmap_uri")
+        overlay_uri = raw.get("overlay_uri")
         if mask_uri and mask_uri not in artifacts:
             artifacts.insert(0, mask_uri)
         if heatmap_uri and heatmap_uri not in artifacts:
             artifacts.insert(1, heatmap_uri)
+        if overlay_uri and overlay_uri not in artifacts:
+            artifacts.insert(2, overlay_uri)
 
         return ToolResult(
             tool=self.name,
@@ -227,6 +230,7 @@ class ForensicModelAdapter(ABC):
             confidence=confidence,
             mask_uri=mask_uri,
             heatmap_uri=heatmap_uri,
+            overlay_uri=overlay_uri,
             artifacts=artifacts,
             warnings=list(raw.get("warnings") or []),
             metrics=dict(raw.get("metrics") or {}),

@@ -37,6 +37,7 @@ export interface ToolResult {
   confidence: number;
   mask_uri: string | null;
   heatmap_uri: string | null;
+  overlay_uri?: string | null;
   artifacts: string[];
   warnings: string[];
   backend: string;

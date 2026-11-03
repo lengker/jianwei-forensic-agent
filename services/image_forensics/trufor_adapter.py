@@ -389,6 +389,8 @@ class TruForAdapter(ForensicModelAdapter):
             "confidence": clamp(fake * reliability),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "timeline": timeline,
             "metrics": {
@@ -528,7 +530,7 @@ class TruForAdapter(ForensicModelAdapter):
         if out_dir is not None and mask is not None:
             from services.image_forensics.mask_processor import save_mask_artifacts
 
-            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "trufor"))
+            uris = save_mask_artifacts(mask, Path(out_dir), payload.get("stem", "trufor"), image=rgb)
             mask_uri = uris.get("mask_uri")
             heatmap_uri = uris.get("heatmap_uri")
             artifacts.extend(uris.values())
@@ -545,6 +547,7 @@ class TruForAdapter(ForensicModelAdapter):
             "confidence": clamp(fake * reliability),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "warnings": extra_warnings,
             "metrics": {
@@ -611,6 +614,7 @@ class TruForAdapter(ForensicModelAdapter):
             "confidence": clamp(fake * reliability),
             "mask_uri": mask_uri,
             "heatmap_uri": heatmap_uri,
+            "overlay_uri": (locals().get("uris") or {}).get("overlay_uri"),
             "artifacts": artifacts,
             "warnings": ["TruFor native weights unavailable; using noise-residual heuristic"],
             "metrics": {
