@@ -47,3 +47,9 @@ models/*
 .vscode/
 *.swp
 .DS_Store
+
+# Proposal docs, large Word/PDF exports & figures (keep local only)
+docs/proposal_figures_2026/
+docs/assets/
+docs/*.docx
+docs/*.pdf
