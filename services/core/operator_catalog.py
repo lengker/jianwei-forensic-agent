@@ -18,15 +18,18 @@ logger = get_logger(__name__)
 
 def register_all() -> None:
     from services.audio_forensics.aasist_adapter import AASISTAdapter
+    from services.audio_forensics.lfcc_resnet import LFCCAudioAdapter
     from services.audio_forensics.spectrogram_adapter import SpectrogramAdapter
     from services.image_forensics.effort_adapter import EffortAdapter
     from services.image_forensics.catnet_adapter import CatNetAdapter
     from services.image_forensics.compression_history import CompressionHistoryAdapter
+    from services.image_forensics.fas_adapter import FASNetAdapter
     from services.image_forensics.fft_analyzer import FFTAnalyzerAdapter
     from services.image_forensics.mvss_adapter import MVSSNetAdapter
     from services.image_forensics.noise_analyzer import NoiseAnalyzerAdapter
     from services.image_forensics.npr_adapter import NPRAdapter
     from services.image_forensics.pscc_adapter import PSCCNetAdapter
+    from services.image_forensics.spec_clip_adapter import SpecCLIPAdapter
     from services.image_forensics.trufor_adapter import TruForAdapter
     from services.image_forensics.univfd_adapter import UnivFDAdapter
     from services.image_forensics.wavelet_analyzer import WaveletAnalyzerAdapter
@@ -37,6 +40,7 @@ def register_all() -> None:
     from services.video_forensics.temporal_adapter import TemporalConsistencyAdapter
 
     register("trufor", TruForAdapter)
+    register("fasnet", FASNetAdapter)
     register("mvssnet", MVSSNetAdapter)
     register("psccnet", PSCCNetAdapter)
     register("catnet", CatNetAdapter)
@@ -45,6 +49,7 @@ def register_all() -> None:
     register("wavelet", WaveletAnalyzerAdapter)
     register("noise", NoiseAnalyzerAdapter)
     register("effort", EffortAdapter)
+    register("spec_clip", SpecCLIPAdapter)
     register("npr", NPRAdapter)
     register("univfd", UnivFDAdapter)
 
@@ -56,6 +61,7 @@ def register_all() -> None:
     register("pyvhr", PyVHRAdapter)
 
     register("aasist", AASISTAdapter)
+    register("lfcc_audio", LFCCAudioAdapter)
     register("spectrogram", SpectrogramAdapter)
 
     logger.info("registered forensic adapters")

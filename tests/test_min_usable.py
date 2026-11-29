@@ -41,37 +41,21 @@ def test_two_image_operators_can_be_decisive():
 def test_three_operators_clears_low_independence():
     fusion = fuse(
         [
-            _tool("deepfakebench", 0.9),
-            ToolResult(
-                tool="optical_flow",
-                modality=Modality.VIDEO,
-                status="ok",
-                fake_score=0.88,
-                localization_score=0.88,
-                reliability_score=0.9,
-                backend="heuristic",
-            ),
-            ToolResult(
-                tool="temporal_consistency",
-                modality=Modality.VIDEO,
-                status="ok",
-                fake_score=0.87,
-                localization_score=0.87,
-                reliability_score=0.9,
-                backend="heuristic",
-            ),
+            _tool("trufor", 0.92),
+            _tool("mvssnet", 0.90),
+            _tool("fasnet", 0.89),
         ],
-        planned=["deepfakebench", "optical_flow", "temporal_consistency"],
+        planned=["trufor", "mvssnet", "fasnet"],
     )
     assert fusion.n_usable == 3
     assert fusion.low_independence is False
 
 
-def test_unvalidated_video_modality_is_flagged():
+def test_unvalidated_physiological_modality_is_flagged():
     fusion = fuse(
         [
             ToolResult(
-                tool="deepfakebench",
+                tool="pyvhr",
                 modality=Modality.VIDEO,
                 status="ok",
                 fake_score=0.92,
@@ -79,17 +63,8 @@ def test_unvalidated_video_modality_is_flagged():
                 reliability_score=0.95,
                 backend="native",
             ),
-            ToolResult(
-                tool="optical_flow",
-                modality=Modality.VIDEO,
-                status="ok",
-                fake_score=0.90,
-                localization_score=0.90,
-                reliability_score=0.95,
-                backend="heuristic",
-            ),
         ],
-        planned=["deepfakebench", "optical_flow"],
+        planned=["pyvhr"],
     )
-    assert "video" in (fusion.unvalidated_modalities or [])
+    assert "physiological" in (fusion.unvalidated_modalities or [])
     assert any("未验证" in r for r in fusion.confidence_reasons)

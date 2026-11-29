@@ -487,6 +487,7 @@ class TruForAdapter(ForensicModelAdapter):
         # is still persisted for downstream analysis.
         mask_raw = None if mask is None else mask.copy()
         border_info: Dict[str, float] = {}
+        extra_warnings: List[str] = []
         if mask is not None:
             from services.image_forensics.mask_processor import attenuate_border
 
@@ -512,7 +513,6 @@ class TruForAdapter(ForensicModelAdapter):
         net_min = int(min(geo["input_hw"]))
         orig_min = int(min(geo["orig_hw"]))
         adequacy = 1.0
-        extra_warnings: List[str] = []
         if net_min < 384:
             adequacy = max(0.45, net_min / 768.0)
             extra_warnings.append(

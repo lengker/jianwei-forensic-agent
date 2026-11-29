@@ -220,7 +220,10 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
         # A memory floor only guards the *weight load*. Once the model is
         # resident, re-running it allocates almost nothing — so a busy machine
         # must not be told its own loaded models are unavailable.
-        floor = hard if tool in _LOADED else operator_min_free_mb(tool)
+        is_resident = tool in _LOADED or getattr(adapter, "_model", None) is not None
+        if is_resident:
+            _LOADED.add(tool)
+        floor = hard if is_resident else operator_min_free_mb(tool)
         if free is not None and free < floor:
             # Degrade instead of skipping: heuristics need no weights, so the
             # operator still contributes evidence at reduced trust. Skipping

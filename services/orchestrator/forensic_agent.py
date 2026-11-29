@@ -143,7 +143,9 @@ class ForensicAgent:
             from services.core.determinism import sort_tool_results
 
             results = sort_tool_results(results)
-            fusion = fuse(results, planned=self._attempted)
+            ensemble_info = self._build_ensemble_mask(results, payload)
+            fusion = fuse(results, planned=self._attempted,
+                          analysis_mode=str(self.media.extra.get("analysis_mode") or "forensics"))
             conflicts = self._analyze_conflicts(results)
             self._build_timeline(results)
             self._summarize(fusion, conflicts, results)
@@ -167,6 +169,10 @@ class ForensicAgent:
 
         duration_ms = int((time.perf_counter() - started) * 1000)
         artifacts = self._collect_artifacts(results)
+        if ensemble_info:
+            for k in ("mask_uri", "heatmap_uri", "overlay_uri"):
+                if ensemble_info.get(k):
+                    artifacts[f"ensemble_{k.replace('_uri', '')}"] = ensemble_info[k]
         self._emit(
             AgentEventType.REPORT_READY,
             "取证报告已生成",
@@ -515,17 +521,24 @@ class ForensicAgent:
                 bits.append(f"二次压缩迹象 {float(m['double_compression_score']):.2f}")
             if m.get("cfa_score") is not None:
                 bits.append(f"CFA 残差 {float(m['cfa_score']):.2f}")
-            self._add_evidence(
-                "输入质量画像",
+            prov_summary = str(m.get("provenance_summary") or "")
+            prov_chain = m.get("provenance_chain") or []
+            desc = (
                 "该算子不参与判定，只描述检材的压缩与重采样历史："
                 + ("；".join(bits) if bits else "未获得可用质量指标")
-                + "。定位类算子会据此下调权重。",
+                + "。定位类算子会据此下调权重。"
+            )
+            if prov_summary:
+                desc += f" 编码史溯源：{prov_summary}。"
+            self._add_evidence(
+                "输入质量画像与编码溯源",
+                desc,
                 tool=result.tool,
                 level=EvidenceLevel.INFO,
                 score=float(m.get("inconsistency") or 0.0),
                 confidence=result.reliability_score,
                 supports="neutral",
-                data=result.to_summary(),
+                data={**result.to_summary(), "provenance_chain": prov_chain, "provenance_summary": prov_summary},
             )
             return
 
@@ -679,6 +692,26 @@ class ForensicAgent:
                 supports="neutral",
             )
         return self.conflicts
+
+    def _build_ensemble_mask(self, results: List[ToolResult], payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Fuse pixel-level masks across gated localisers when >=2 ran natively."""
+        try:
+            if self.media.modality != Modality.IMAGE:
+                return {}
+            if str(self.media.extra.get("analysis_mode") or "forensics") == "aigc":
+                return {}
+            from services.image_forensics.ensemble_mask import build_ensemble_localization
+
+            info = build_ensemble_localization(
+                results,
+                payload.get("image"),
+                self.artifact_dir,
+                stem="ensemble",
+            )
+            return info or {}
+        except Exception as exc:
+            logger.debug("ensemble mask skipped: %s", exc)
+            return {}
 
     def _build_timeline(self, results: List[ToolResult]) -> None:
         for result in results:

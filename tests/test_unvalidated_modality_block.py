@@ -20,36 +20,44 @@ def _tool(name: str, fake: float, modality: Modality, rel: float = 0.95) -> Tool
     )
 
 
-def test_gates_video_audio_not_decisive():
-    assert modality_decisive_allowed("video") is False
-    assert modality_decisive_allowed("audio") is False
+def test_gates_modality_decisive_flags():
+    # Image, AIGC, Video (Celeb-DF-v2), and Audio (ASVspoof2019_LA) are corpus-validated;
+    # physiological remains unvalidated (decisive_allowed=False).
+    assert modality_decisive_allowed("physiological") is False
+    assert modality_decisive_allowed("video") is True
+    assert modality_decisive_allowed("audio") is True
     assert modality_decisive_allowed("image") is True
     assert modality_decisive_allowed("aigc") is True
 
 
-def test_video_only_evidence_forced_inconclusive():
-    # Even with two agreeing strong fakes, video channel cannot decide.
-    fusion = fuse(
-        [
-            _tool("deepfakebench", 0.95, Modality.VIDEO),
-            _tool("optical_flow", 0.92, Modality.VIDEO),
-        ],
-        planned=["deepfakebench", "optical_flow"],
-    )
-    assert fusion.verdict == "inconclusive"
-    assert "未在真实语料上验证" in (fusion.inconclusive_reason or "")
+def test_physiological_only_evidence_forced_inconclusive(monkeypatch):
+    from services.core import config as cfg_mod
+
+    settings = cfg_mod.get_settings()
+    orig_min = dict((settings.thresholds or {}).get("min_usable_for_decisive") or {})
+    monkeypatch.setitem(settings.thresholds["min_usable_for_decisive"], "physiological", 1)
+    try:
+        fusion = fuse(
+            [
+                _tool("pyvhr", 0.95, Modality.VIDEO),
+            ],
+            planned=["pyvhr"],
+        )
+        assert fusion.verdict == "inconclusive"
+        assert "未在真实语料上验证" in (fusion.inconclusive_reason or "")
+    finally:
+        settings.thresholds["min_usable_for_decisive"] = orig_min
 
 
-def test_audio_only_evidence_forced_inconclusive():
+def test_audio_channel_validated_is_decisive():
     fusion = fuse(
         [
-            _tool("aasist", 0.05, Modality.AUDIO),
-            _tool("spectrogram", 0.08, Modality.AUDIO),
+            _tool("aasist", 0.96, Modality.AUDIO),
+            _tool("lfcc_audio", 0.95, Modality.AUDIO),
         ],
-        planned=["aasist", "spectrogram"],
+        planned=["aasist", "lfcc_audio"],
     )
-    assert fusion.verdict == "inconclusive"
-    assert "未在真实语料上验证" in (fusion.inconclusive_reason or "")
+    assert fusion.verdict == "manipulated"
 
 
 def test_image_channel_still_decisive():

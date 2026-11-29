@@ -373,6 +373,8 @@ class EffortAdapter(ForensicModelAdapter):
 
     def _predict_heuristic(self, image: np.ndarray, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Spectral / texture cue when Effort weights are unavailable."""
+        self._fell_back_this_call = True
+
         import cv2
 
         rgb = np.asarray(image, dtype=np.float32)

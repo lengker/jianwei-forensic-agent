@@ -162,9 +162,10 @@ class AASISTAdapter(ForensicModelAdapter):
             logits = out[1] if isinstance(out, (tuple, list)) else out
             arr = logits.detach().float().cpu().numpy().reshape(-1)
             if arr.size >= 2:
-                # Class 1 == spoofed.
-                e1, e2 = float(arr[0]), float(arr[1])
-                scores.append(float(1.0 / (1.0 + np.exp(-(e2 - e1)))))
+                # Upstream clovaai/aasist ASVspoof2019_LA convention:
+                # index 0 == spoof, index 1 == bonafide (genuine).
+                e_spoof, e_bona = float(arr[0]), float(arr[1])
+                scores.append(float(1.0 / (1.0 + np.exp(-(e_spoof - e_bona)))))
             elif arr.size == 1:
                 scores.append(float(1.0 / (1.0 + np.exp(-float(arr[0])))))
 

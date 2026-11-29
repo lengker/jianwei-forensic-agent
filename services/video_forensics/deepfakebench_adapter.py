@@ -164,11 +164,46 @@ class DeepfakeBenchAdapter(ForensicModelAdapter):
         return self._predict_heuristic(images, payload)
 
     # -- native ----------------------------------------------------------- #
+    @staticmethod
+    def _crop_face_roi(image: np.ndarray, face_entry: Any, margin: float = 1.30) -> np.ndarray:
+        """Crop a square 1.3x margin ROI around the primary face (DeepfakeBench standard)."""
+        h, w = image.shape[:2]
+        box = None
+        if isinstance(face_entry, (list, tuple)) and face_entry:
+            # Pick largest face in frame
+            cand = max(face_entry, key=lambda f: getattr(f, "area", 0) if hasattr(f, "area") else (f.get("w", 0) * f.get("h", 0) if isinstance(f, dict) else 0))
+            if hasattr(cand, "box"):
+                box = cand.box
+            elif isinstance(cand, dict) and "w" in cand:
+                box = (int(cand["x"]), int(cand["y"]), int(cand["w"]), int(cand["h"]))
+        elif hasattr(face_entry, "box"):
+            box = face_entry.box
+
+        if box is None or box[2] < 24 or box[3] < 24:
+            # Fallback: center square crop (upper-biased where talking heads sit)
+            side = int(min(h, w) * 0.72)
+            cy = int(h * 0.45)
+            cx = w // 2
+            y1 = max(0, min(h - side, cy - side // 2))
+            x1 = max(0, min(w - side, cx - side // 2))
+            return image[y1 : y1 + side, x1 : x1 + side]
+
+        fx, fy, fw, fh = box
+        cx = fx + fw * 0.5
+        cy = fy + fh * 0.5
+        side = int(max(fw, fh) * margin)
+        side = max(32, min(side, min(h, w)))
+        x1 = int(round(cx - side * 0.5))
+        y1 = int(round(cy - side * 0.5))
+        x1 = max(0, min(w - side, x1))
+        y1 = max(0, min(h - side, y1))
+        return image[y1 : y1 + side, x1 : x1 + side]
+
     def _predict_native(self, images: List[np.ndarray], payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Run the upstream detector over the sampled frames.
+        """Run the upstream detector over face-cropped frames with 3-scale aggregation & 95% CI.
 
         Upstream contract (``SCLBD/DeepfakeBench``):
-          * the input is a (B, 3, 256, 256) float tensor normalised with
+          * the input is a (B, 3, 256, 256) face-ROI float tensor normalised with
             ``mean = std = 0.5``,
           * ``detector(data_dict)`` returns ``{'cls': logits, 'prob': p_fake}``.
         """
@@ -176,47 +211,124 @@ class DeepfakeBenchAdapter(ForensicModelAdapter):
         import torch
 
         resolution = int(self.options.get("resolution", 256))
-        mean = 0.5
-        std = 0.5
+        max_eval_frames = int(self.options.get("max_eval_frames", 32))
+        times = payload.get("frame_times") or [i / 25.0 for i in range(len(images))]
+        faces_per_frame = payload.get("faces")
+
+        # Subsample evenly if video has hundreds of frames
+        if len(images) > max_eval_frames:
+            idxs = np.linspace(0, len(images) - 1, max_eval_frames).round().astype(int).tolist()
+        else:
+            idxs = list(range(len(images)))
+
+        # Detect faces lazily if caller did not supply per-frame faces (e.g. standalone eval)
+        detector = None
+        if not faces_per_frame or not isinstance(faces_per_frame, list):
+            try:
+                from services.face.detector import build_face_detector
+
+                detector = build_face_detector()
+            except Exception:
+                detector = None
+
+        crops_norm: List[np.ndarray] = []
+        valid_times: List[float] = []
+        face_hits = 0
+        last_faces: Any = None
+        for pos, frame_idx in enumerate(idxs):
+            image = images[frame_idx]
+            f_entry = None
+            if isinstance(faces_per_frame, list) and frame_idx < len(faces_per_frame):
+                f_entry = faces_per_frame[frame_idx]
+            elif detector is not None:
+                # Detect every 2nd frame and reuse box on adjacent frame for speed
+                if pos % 2 == 0 or last_faces is None:
+                    last_faces = detector.detect(image)
+                f_entry = last_faces
+            if f_entry:
+                face_hits += 1
+            crop = self._crop_face_roi(image, f_entry, margin=1.30)
+            rgb = np.asarray(crop, dtype=np.float32) / 255.0
+            resized = cv2.resize(rgb, (resolution, resolution), interpolation=cv2.INTER_LINEAR)
+            normalized = (resized - 0.5) / 0.5
+            crops_norm.append(normalized.transpose(2, 0, 1))
+            valid_times.append(float(times[frame_idx]) if frame_idx < len(times) else float(frame_idx))
 
         scores: List[float] = []
-        with torch.no_grad():
-            for image in images:
-                rgb = np.asarray(image, dtype=np.float32) / 255.0
-                resized = cv2.resize(
-                    rgb, (resolution, resolution), interpolation=cv2.INTER_LINEAR
-                )
-                normalized = (resized - mean) / std
-                tensor = torch.from_numpy(normalized.transpose(2, 0, 1)[None, ...]).float().to(self.device)
-
+        batch_size = 16
+        with torch.inference_mode():
+            for start in range(0, len(crops_norm), batch_size):
+                batch_np = np.stack(crops_norm[start : start + batch_size], axis=0)
+                tensor = torch.from_numpy(batch_np).float().to(self.device)
                 out = self._model({"image": tensor})
                 prob = out.get("prob")
                 if prob is not None:
-                    value = prob.detach().float().cpu().numpy().reshape(-1)
-                    scores.append(float(value[0]))
+                    vals = prob.detach().float().cpu().numpy().reshape(-1)
+                    scores.extend(float(v) for v in vals)
                     continue
-
                 logits = out.get("cls")
-                if logits is None:
-                    continue
-                arr = logits.detach().float().cpu().numpy().reshape(-1)
-                if arr.size >= 2:
-                    scores.append(float(1.0 / (1.0 + np.exp(-(float(arr[1]) - float(arr[0]))))))
+                if logits is not None:
+                    arr = logits.detach().float().cpu().numpy()
+                    if arr.ndim == 2 and arr.shape[1] >= 2:
+                        s = 1.0 / (1.0 + np.exp(-(arr[:, 1] - arr[:, 0])))
+                        scores.extend(float(v) for v in s)
 
         if not scores:
             raise RuntimeError("DeepfakeBench produced no frame scores")
 
-        fake = float(np.mean(scores))
+        arr_s = np.asarray(scores, dtype=np.float64)
+        # Proposal 3.2.3: 3-scale aggregation (frame -> sliding segment -> video + 95% CI)
+        win = min(5, arr_s.size)
+        if arr_s.size >= 3:
+            kernel = np.ones(win, dtype=np.float64) / win
+            seg_scores = np.convolve(arr_s, kernel, mode="valid")
+        else:
+            seg_scores = arr_s
+
+        # Robust video score: blend segment mean (65%) + upper-quartile segment score (35%)
+        # so partial/intermittent face-swap segments are caught without single-frame spike false alarms!
+        seg_mean = float(np.mean(seg_scores))
+        seg_q75 = float(np.percentile(seg_scores, 75))
+        fake = clamp(0.65 * seg_mean + 0.35 * seg_q75)
+        peak = clamp(float(np.max(seg_scores)))
+
+        # Deterministic bootstrap 95% confidence interval over segments
+        rng = np.random.default_rng(42)
+        if seg_scores.size >= 2:
+            boots = rng.choice(seg_scores, size=(400, seg_scores.size), replace=True).mean(axis=1)
+            ci_low, ci_high = float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))
+        else:
+            ci_low = ci_high = fake
+
+        face_ratio = face_hits / max(1, len(idxs))
+        reliability = clamp(0.88 if face_ratio >= 0.5 else (0.68 if face_ratio > 0 else 0.45))
+
+        timeline = [
+            {
+                "time": round(t, 3),
+                "score": round(clamp(float(s)), 4),
+                "peak": round(clamp(float(s)), 4),
+            }
+            for t, s in zip(valid_times, scores)
+        ]
+
         return {
-            "fake_score": clamp(fake),
-            "reliability_score": 0.85,
-            "confidence": clamp(fake * 0.85),
+            "fake_score": fake,
+            "localization_score": peak,
+            "reliability_score": reliability,
+            "confidence": clamp(fake * reliability),
+            "timeline": timeline,
             "metrics": {
                 "native": True,
                 "frame_count": len(scores),
+                "face_hit_ratio": round(face_ratio, 4),
                 "frame_scores": [round(s, 6) for s in scores[:200]],
-                "mean": round(fake, 6),
-                "peak": round(float(np.max(scores)), 6),
+                "segment_mean": round(seg_mean, 6),
+                "segment_q75": round(seg_q75, 6),
+                "ci95": [round(ci_low, 4), round(ci_high, 4)],
+                "mean": round(float(arr_s.mean()), 6),
+                "peak": round(peak, 6),
+                "timeline": timeline,
             },
         }
 

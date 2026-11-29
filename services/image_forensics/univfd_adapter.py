@@ -180,6 +180,8 @@ class UnivFDAdapter(ForensicModelAdapter):
         }
 
     def _predict_heuristic(self, image: np.ndarray) -> Dict[str, Any]:
+        self._fell_back_this_call = True
+
         # Defer to NPR residual heuristic if UnivFD weights unavailable.
         from services.image_forensics.npr_adapter import NPRAdapter
 

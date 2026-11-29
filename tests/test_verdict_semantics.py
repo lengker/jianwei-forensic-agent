@@ -70,17 +70,16 @@ def test_all_operators_failed_is_inconclusive_not_medium():
 
 
 def test_missing_operators_block_a_confident_verdict():
-    # One usable operator out of four planned: evidence coverage is 25 %, which
-    # must not be reported as a confident "manipulated" verdict.
-    # (Do not use gated tools like fft here — they are excluded from n_planned.)
+    # One usable operator out of four planned passing tools: evidence coverage is 25 %,
+    # which must not be reported as a confident "manipulated" verdict.
     results = [
-        _tool("deepfakebench", 0.9, 0.9, modality=Modality.VIDEO),
-        _tool("rppg", 0.0, 0.0, status="failed", modality=Modality.VIDEO),
-        _tool("optical_flow", 0.0, 0.0, status="unavailable", modality=Modality.VIDEO),
-        _tool("temporal_consistency", 0.0, 0.0, status="failed", modality=Modality.VIDEO),
+        _tool("effort", 0.9, 0.9, modality=Modality.IMAGE),
+        _tool("spec_clip", 0.0, 0.0, status="failed", modality=Modality.IMAGE),
+        _tool("npr", 0.0, 0.0, status="unavailable", modality=Modality.IMAGE),
+        _tool("univfd", 0.0, 0.0, status="failed", modality=Modality.IMAGE),
     ]
     fusion = fuse(
-        results, planned=["deepfakebench", "rppg", "optical_flow", "temporal_consistency"]
+        results, planned=["effort", "spec_clip", "npr", "univfd"]
     )
     assert fusion.coverage == pytest.approx(0.25)
     assert fusion.verdict == "inconclusive"
@@ -89,15 +88,15 @@ def test_missing_operators_block_a_confident_verdict():
 
 
 def test_two_operators_can_agree_but_one_cannot():
-    single = fuse([_tool("deepfakebench", 0.8, 0.9, modality=Modality.VIDEO)], planned=["deepfakebench"])
+    single = fuse([_tool("aasist", 0.95, 0.9, modality=Modality.AUDIO)], planned=["aasist"])
     assert single.agreement is None
 
     pair = fuse(
         [
-            _tool("deepfakebench", 0.8, 0.9, modality=Modality.VIDEO),
-            _tool("optical_flow", 0.78, 0.9, modality=Modality.VIDEO),
+            _tool("aasist", 0.95, 0.9, modality=Modality.AUDIO),
+            _tool("lfcc_audio", 0.95, 0.9, modality=Modality.AUDIO),
         ],
-        planned=["deepfakebench", "optical_flow"],
+        planned=["aasist", "lfcc_audio"],
     )
     assert pair.agreement is not None and pair.agreement > 0.9
 

@@ -226,6 +226,16 @@ class CompressionHistoryAdapter(HeuristicAdapter):
         # Strip the heavy block_best_q matrix from the serialised profile; the
         # anomaly map lives on disk and the summary stats stay in metrics.
         ghost_light = {k: v for k, v in ghost.items() if k != "block_best_q"}
+        provenance = self._build_provenance_chain(
+            container=container,
+            ghost=ghost_light,
+            resample=resample,
+            cfa=cfa,
+            quality=quality,
+            quality_source=quality_source,
+            encode_generations=encode_generations,
+            payload=payload,
+        )
 
         return {
             "fake_score": fake,
@@ -249,6 +259,10 @@ class CompressionHistoryAdapter(HeuristicAdapter):
                 "quality_source": quality_source,
                 "encode_generations": encode_generations,
                 "degraded": round(clamp(degraded), 4),
+                "provenance_concluded": True,
+                "provenance_summary": provenance["summary"],
+                "provenance_chain": provenance["steps"],
+                "encoder_signature": provenance["encoder_signature"],
             },
         }
 
@@ -261,6 +275,10 @@ class CompressionHistoryAdapter(HeuristicAdapter):
             "quality_estimate": -1.0,
             "quant_table_luma": [],
             "container_format": "",
+            "exif_make": "",
+            "exif_software": "",
+            "aigc_metadata_hint": "",
+            "c2pa_present": False,
         }
         if not raw_path:
             return info
@@ -273,6 +291,33 @@ class CompressionHistoryAdapter(HeuristicAdapter):
             with Image.open(path) as handle:
                 info["container_format"] = (handle.format or "").upper()
                 tables = getattr(handle, "quantization", None) or {}
+                meta_dict = getattr(handle, "info", {}) or {}
+                # Check PNG / EXIF / XMP / C2PA / AIGC generation tags
+                for k in ("parameters", "prompt", "workflow", "Comment", "Software"):
+                    val = meta_dict.get(k)
+                    if isinstance(val, str) and val.strip():
+                        low_v = val.lower()
+                        if any(t in low_v for t in ("steps:", "sampler:", "cfg scale", "comfyui", "midjourney", "dall-e", "stable diffusion", "flux")):
+                            info["aigc_metadata_hint"] = f"{k}:{val[:96]}"
+                        elif k.lower() == "software" and not info["exif_software"]:
+                            info["exif_software"] = val[:64]
+                try:
+                    exif = handle.getexif()
+                    if exif:
+                        make = str(exif.get(271) or "").strip()
+                        model_s = str(exif.get(272) or "").strip()
+                        soft = str(exif.get(305) or "").strip()
+                        if make or model_s:
+                            info["exif_make"] = f"{make} {model_s}".strip()[:64]
+                        if soft:
+                            info["exif_software"] = soft[:64]
+                except Exception:
+                    pass
+            # Quick magic-scan in first 64 KB for C2PA JUMBF ('c2pa' / 'jumb')
+            with path.open("rb") as bf:
+                head64 = bf.read(65536)
+                if b"c2pa" in head64 or b"urn:uuid:c2pa" in head64:
+                    info["c2pa_present"] = True
         except Exception as exc:  # pragma: no cover - exotic containers
             logger.debug("compression: cannot read quant tables (%s)", exc)
             return info
@@ -285,8 +330,89 @@ class CompressionHistoryAdapter(HeuristicAdapter):
         table = table.reshape(8, 8)
         info["has_quant_tables"] = True
         info["quality_estimate"] = quality_from_table(table)
+        # Measure departure from standard IJG table to detect custom ISP / social / Adobe tables
+        ijg_err = float(np.abs(ijg_table(int(round(info["quality_estimate"]))) - table).mean())
+        info["ijg_table_mae"] = round(ijg_err, 3)
         info["quant_table_luma"] = table.astype(int).flatten().tolist()
         return info
+
+    @staticmethod
+    def _build_provenance_chain(
+        *,
+        container: Dict[str, Any],
+        ghost: Dict[str, Any],
+        resample: Dict[str, Any],
+        cfa: Dict[str, Any],
+        quality: float,
+        quality_source: str,
+        encode_generations: int,
+        payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Synthesize a deterministic 4-stage encoding & provenance chain for 100% of inputs."""
+        fmt = str(container.get("container_format") or "UNKNOWN").upper()
+        media = payload.get("media")
+        mismatch = bool(getattr(media, "suffix_mismatch", False)) if media is not None else False
+
+        steps: List[str] = []
+        # Step 1: Container & byte signature
+        if mismatch:
+            steps.append(f"容器校验：文件头实测为 {fmt}（与扩展名不一致，存在改后缀或转封装痕迹）")
+        else:
+            steps.append(f"容器校验：文件头实测为 {fmt} 容器（扩展名一致）")
+
+        # Step 2: Metadata / C2PA / Camera / AIGC tag trace
+        if container.get("c2pa_present"):
+            steps.append("元数据溯源：检出 C2PA 数字内容凭证签名块（JUMBF）")
+        elif container.get("aigc_metadata_hint"):
+            steps.append("元数据溯源：容器块检出生成式工作流参数写入痕迹")
+        elif container.get("exif_make"):
+            steps.append(f"元数据溯源：保留拍摄设备 EXIF 标识（{container['exif_make']}）")
+        elif container.get("exif_software"):
+            steps.append(f"元数据溯源：保留编辑/导出软件标识（{container['exif_software']}）")
+        else:
+            steps.append("元数据溯源：EXIF/C2PA 字段已剥离或未写入（常见于社交平台转发或导出清洗）")
+
+        # Step 3: Quantization & encoding path
+        ijg_mae = float(container.get("ijg_table_mae") or 0.0)
+        if container.get("has_quant_tables"):
+            if ijg_mae <= 0.6:
+                enc_sig = f"JPEG 标准 IJG 量化表 (Q≈{quality:.0f})"
+            else:
+                enc_sig = f"JPEG 非标/定制量化表 (等效 Q≈{quality:.0f}, 偏离度 {ijg_mae:.1f})"
+            steps.append(f"编码量化链：提取容器亮度量化表，匹配为 {enc_sig}")
+        elif quality_source == "ghost" and quality > 0:
+            enc_sig = f"{fmt} 无损重封装（像素检出历史 JPEG Q≈{quality:.0f} 痕迹）"
+            steps.append(f"编码量化链：当前容器无量化表，但像素 JPEG Ghost 恢复出前序编码 Q≈{quality:.0f}")
+        elif fmt in ("PNG", "TIFF", "TIF", "BMP"):
+            enc_sig = f"{fmt} 原生无损路径（未检出前序有损 JPEG 网格）"
+            steps.append(f"编码量化链：{enc_sig}，推定为单次无损保存")
+        elif fmt in ("WEBP", "GIF"):
+            enc_sig = f"{fmt} 有损/调色板编码路径"
+            steps.append(f"编码量化链：{enc_sig}，采用非 JPEG 变换/调色板压缩")
+        else:
+            enc_sig = f"{fmt} 通用编码路径"
+            steps.append(f"编码量化链：{enc_sig}（编码世代标记 {encode_generations}）")
+
+        # Step 4: Resampling & CFA physical sensor trace
+        rs = float(resample.get("resample_score") or 0.0)
+        cfa_s = float(cfa.get("cfa_score") or 0.0)
+        phys_bits = []
+        if rs >= 0.58:
+            phys_bits.append(f"检出插值重采样周期痕迹（强度 {rs:.2f}）")
+        else:
+            phys_bits.append("未见显著全局重采样周期")
+        if cfa_s >= 0.35:
+            phys_bits.append(f"保留 Bayer CFA 去马赛克残差（{cfa_s:.2f}）")
+        else:
+            phys_bits.append(f"CFA 传感器残差较弱（{cfa_s:.2f}）")
+        steps.append("物理与几何链路：" + "，".join(phys_bits))
+
+        summary = f"{enc_sig}；{'含重采样痕迹' if rs >= 0.58 else '尺度未见重采样'}；编码世代={encode_generations}"
+        return {
+            "encoder_signature": enc_sig,
+            "summary": summary,
+            "steps": steps,
+        }
 
     def _ghost_profile(self, rgb: np.ndarray) -> Dict[str, Any]:
         """JPEG ghost: re-encode at a quality sweep and look for error dips.

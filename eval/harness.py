@@ -109,6 +109,59 @@ def _load_image_rgb(path: Path) -> np.ndarray:
     return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
+def _build_eval_payload(
+    row: ManifestRow,
+    path: Path,
+    *,
+    artifact_dir: Path,
+    stem: str,
+) -> Dict[str, Any]:
+    """Build modality-appropriate adapter payload for image / audio / video manifests."""
+    base: Dict[str, Any] = {
+        "source_path": str(path),
+        "subset": row.subset,
+        "artifact_dir": artifact_dir,
+        "stem": stem,
+    }
+    if row.task == "audio_spoof":
+        from services.media.audio_extractor import load_audio
+
+        samples, sr = load_audio(path, sample_rate=16000, mono=True)
+        base["samples"] = samples
+        base["sample_rate"] = sr
+        return base
+
+    if row.task == "video_deepfake":
+        from services.face.detector import build_face_detector
+        from services.media.frame_sampler import FrameSampler
+
+        sampler = FrameSampler(sample_fps=8.0, max_frames=64)
+        frames = sampler.sample(path)
+        if not frames:
+            raise ValueError(f"cannot decode frames from video: {path}")
+        images = [f.image for f in frames]
+        times = [float(getattr(f, "timestamp", i / 25.0)) for i, f in enumerate(frames)]
+        span = times[-1] - times[0] if len(times) >= 2 else 0.0
+        eff_fps = round((len(frames) - 1) / span, 4) if span > 1e-6 else 25.0
+        detector = build_face_detector()
+        faces = []
+        last_f = []
+        for i, img in enumerate(images):
+            if i % 4 == 0 or not last_f:
+                last_f = detector.detect(img)
+            faces.append(last_f)
+        base["frames"] = images
+        base["video"] = np.stack(images, axis=0)
+        base["frame_times"] = times
+        base["fps"] = eff_fps
+        base["faces"] = faces
+        base["video_path"] = str(path)
+        return base
+
+    base["image"] = _load_image_rgb(path)
+    return base
+
+
 def run_operator(
     tool: str,
     rows: Sequence[ManifestRow],
@@ -136,16 +189,13 @@ def run_operator(
             "task": row.task,
         }
         try:
-            image = _load_image_rgb(path)
-            result = adapter.run(
-                {
-                    "image": image,
-                    "source_path": str(path),
-                    "subset": row.subset,
-                    "artifact_dir": artifact_dir / tool / f"{idx:05d}",
-                    "stem": tool,
-                }
+            payload = _build_eval_payload(
+                row,
+                path,
+                artifact_dir=artifact_dir / tool / f"{idx:05d}",
+                stem=tool,
             )
+            result = adapter.run(payload)
             record.update(
                 {
                     "score": float(result.fake_score),
@@ -222,25 +272,27 @@ def run_end_to_end(
     for idx, row in enumerate(selected):
         path = row.resolve()
         results = []
-        for tool in tools:
-            adapter = get_adapter(tool)
-            if adapter is None:
-                continue
-            try:
-                image = _load_image_rgb(path)
-                results.append(
-                    adapter.run(
-                        {
-                            "image": image,
-                            "source_path": str(path),
-                            "artifact_dir": artifact_dir / "e2e" / f"{idx:05d}",
-                            "stem": tool,
-                        }
-                    )
-                )
-            except Exception as exc:
-                logger.warning("e2e %s/%s: %s", tool, path.name, exc)
-        fusion = fuse(results, planned=list(tools))
+        shared_payload: Optional[Dict[str, Any]] = None
+        try:
+            shared_payload = _build_eval_payload(
+                row,
+                path,
+                artifact_dir=artifact_dir / "e2e" / f"{idx:05d}",
+                stem="e2e",
+            )
+        except Exception as exc:
+            logger.warning("e2e payload build failed for %s: %s", path.name, exc)
+        if shared_payload is not None:
+            for tool in tools:
+                adapter = get_adapter(tool)
+                if adapter is None:
+                    continue
+                try:
+                    results.append(adapter.run({**shared_payload, "stem": tool}))
+                except Exception as exc:
+                    logger.warning("e2e %s/%s: %s", tool, path.name, exc)
+        fusion = fuse(results, planned=list(tools),
+                      analysis_mode="aigc" if row.task == "image_aigc" else "forensics")
         out.append(
             {
                 "path": str(path),

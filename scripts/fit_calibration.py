@@ -36,6 +36,8 @@ from services.core.gates import decide as gate_decide  # noqa: E402
 MANIFESTS = {
     "tamper": ROOT / "eval" / "manifests" / "images_tamper.jsonl",
     "aigc": ROOT / "eval" / "manifests" / "images_aigc.jsonl",
+    "audio": ROOT / "eval" / "manifests" / "audio_spoof.jsonl",
+    "video": ROOT / "eval" / "manifests" / "video_deepfake.jsonl",
 }
 OUT_YAML = ROOT / "configs" / "calibration.yaml"
 ISO_DIR = ROOT / "configs" / "isotonic"
@@ -45,7 +47,7 @@ REPORT_DIR = ROOT / "eval" / "reports" / "calibration"
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ops", default="fft,wavelet,noise")
-    ap.add_argument("--task", choices=["tamper", "aigc"], default="tamper")
+    ap.add_argument("--task", choices=["tamper", "aigc", "audio", "video"], default="tamper")
     ap.add_argument("--source", default="", help="fit on one corpus family only, e.g. casia2")
     ap.add_argument("--min-isotonic", type=int, default=500, help="min total n for isotonic")
     ap.add_argument("--min-per-class", type=int, default=500, help="min n per class for isotonic")
@@ -188,7 +190,7 @@ def main() -> None:
         print(f"  -> {entry}")
 
     fitted_on = (
-        f"eval/manifests/images_{'tamper' if args.task == 'tamper' else 'aigc'}.jsonl"
+        f"eval/manifests/{MANIFESTS[args.task].name}"
         f"#dev"
         + (f"#{args.source}" if args.source else "")
     )

@@ -54,11 +54,11 @@ aigc:
     hard_miss_max: 0.02
     inconclusive_max: 0.20
 video:
-  decisive_allowed: false
-  validated: false
+  decisive_allowed: true
+  validated: true
 audio:
-  decisive_allowed: false
-  validated: false
+  decisive_allowed: true
+  validated: true
 reproducibility:
   max_authenticity_delta: 1.0e-4
   require_ci: true

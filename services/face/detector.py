@@ -130,7 +130,8 @@ class FaceDetector:
                 # (~290 MB) on first use, which would stall a request for
                 # minutes. Only load it when the weights are already cached
                 # locally; otherwise fall back to the Haar cascade.
-                if not cls._insightface_weights_cached():
+                root = cls._resolve_insightface_root()
+                if root is None:
                     logger.info(
                         "InsightFace weights not cached; using the Haar cascade"
                     )
@@ -138,7 +139,12 @@ class FaceDetector:
                     return None
 
                 providers, ctx_id = cls._insightface_providers()
-                app = FaceAnalysis(name="buffalo_l", providers=providers)
+                app = FaceAnalysis(
+                    name="buffalo_l",
+                    root=str(root),
+                    allowed_modules=["detection"],
+                    providers=providers,
+                )
                 app.prepare(ctx_id=ctx_id, det_size=(640, 640))
                 cls._insightface = app
                 logger.info("InsightFace ready (providers=%s)", ",".join(providers))
@@ -174,24 +180,29 @@ class FaceDetector:
         return providers, ctx_id
 
     @staticmethod
-    def _insightface_weights_cached() -> bool:
+    def _resolve_insightface_root() -> Optional[Path]:
+        """Locate the InsightFace home directory containing ``models/buffalo_l``."""
+        project_cache = Path(__file__).resolve().parents[2] / ".cache" / "insightface"
+        candidates = []
+        if os.environ.get("INSIGHTFACE_HOME"):
+            candidates.append(Path(os.environ["INSIGHTFACE_HOME"]))
+        candidates.append(project_cache)
+        candidates.append(Path.home() / ".insightface")
+        for root in candidates:
+            try:
+                bundle = root / "models" / "buffalo_l"
+                if bundle.is_dir() and (
+                    any(bundle.glob("det_*.onnx")) or any(bundle.glob("*_det.onnx"))
+                ):
+                    return root
+            except Exception:
+                continue
+        return None
+
+    @classmethod
+    def _insightface_weights_cached(cls) -> bool:
         """Return True when the ``buffalo_l`` weights are present on disk."""
-        try:
-            root = Path(
-                os.environ.get(
-                    "INSIGHTFACE_HOME",
-                    str(Path.home() / ".insightface"),
-                )
-            )
-            bundle = root / "models" / "buffalo_l"
-            if not bundle.is_dir():
-                return False
-            # The detector is useless without the detection head.
-            return any(bundle.glob("det_*.onnx")) or any(
-                bundle.glob("*_det.onnx")
-            )
-        except Exception:
-            return False
+        return cls._resolve_insightface_root() is not None
 
     # ------------------------------------------------------------------ #
     @classmethod

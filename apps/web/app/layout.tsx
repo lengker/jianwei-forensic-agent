@@ -3,8 +3,8 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: {
-    default: '数字取证鉴定台',
-    template: '%s · 数字取证鉴定台',
+    default: '鉴微 Jianwei · 多模态数字取证智能体',
+    template: '%s · 鉴微 Jianwei',
   },
   description:
     '图像篡改定位、视频深度伪造检测、生理信号取证、音频伪造检测 —— 统一证据链与可审计检验记录。',
@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#06090c',
+  themeColor: '#f6f8fc',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

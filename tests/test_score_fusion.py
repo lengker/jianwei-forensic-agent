@@ -33,15 +33,15 @@ def test_fusion_prefers_high_reliability():
 
 
 def test_fusion_averages_consistent_evidence():
-    # Use unevaluated (no calibration) tools so raw scores drive agreement.
+    # Three passing calibrated image operators with strong consistent scores.
     results = [
-        _tool("deepfakebench", 0.8, reliability=0.8, modality=Modality.VIDEO),
-        _tool("optical_flow", 0.75, reliability=0.8, modality=Modality.VIDEO),
-        _tool("temporal_consistency", 0.78, reliability=0.7, modality=Modality.VIDEO),
+        _tool("trufor", 0.92, reliability=0.85, modality=Modality.IMAGE),
+        _tool("mvssnet", 0.90, reliability=0.85, modality=Modality.IMAGE),
+        _tool("fasnet", 0.94, reliability=0.85, modality=Modality.IMAGE),
     ]
     fusion = fuse(results)
-    assert 0.1 <= fusion.authenticity_score <= 0.35
-    assert fusion.agreement > 0.9
+    assert 0.0 <= fusion.authenticity_score <= 0.35
+    assert fusion.agreement is not None and fusion.agreement > 0.85
     assert fusion.n_consistent == 3
 
 
@@ -53,12 +53,12 @@ def test_fusion_without_usable_results_is_neutral():
 
 def test_fusion_separates_modalities():
     results = [
-        _tool("deepfakebench", 0.9, modality=Modality.VIDEO),
-        _tool("aasist", 0.1, modality=Modality.AUDIO),
+        _tool("deepfakebench", 0.95, modality=Modality.VIDEO),
+        _tool("aasist", 0.0, modality=Modality.AUDIO),
     ]
     fusion = fuse(results)
-    assert abs(fusion.per_modality["video"] - 0.9) < 1e-3
-    assert abs(fusion.per_modality["audio"] - 0.1) < 1e-3
+    assert fusion.per_modality["video"] > 0.70
+    assert fusion.per_modality["audio"] < 0.25
 
 
 def test_conflict_detection():

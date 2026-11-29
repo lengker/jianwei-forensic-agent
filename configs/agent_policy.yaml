@@ -3,33 +3,29 @@
 
 plan:
   image:
-    # fft/wavelet/noise/pscc gated out — keep them optional only as feature-only.
-    # compression is a conditioning operator: it never votes, it tells the fusion
-    # how degraded the input is so the localisers can be down-weighted.
-    required: [trufor, mvssnet]
-    optional: [compression, psccnet, fft, wavelet, noise]
+    # trufor + fasnet (spatial-frequency segmentation) + mvssnet form a 3-way native pool.
+    # compression is a conditioning & provenance operator: never votes, conditions weights.
+    required: [trufor, fasnet, mvssnet]
+    optional: [compression, fft, wavelet, noise]
   video:
     required: [deepfakebench, face_tracking]
-    optional: [rppg, pyvhr, optical_flow, temporal_consistency, trufor, fft]
+    optional: [rppg, pyvhr, fasnet, optical_flow, temporal_consistency, trufor]
   audio:
-    required: [aasist]
+    required: [aasist, lfcc_audio]
     optional: [spectrogram]
   av:
-    required: [aasist, deepfakebench]
+    required: [aasist, lfcc_audio, deepfakebench]
     optional: [rppg, pyvhr, optical_flow, temporal_consistency, spectrogram]
 
   # AIGC generation detection — whole-image generative-model detection.
   # Kept separate from tampering forensics so the UI can choose a mission.
   aigc_image:
-    # Effort / NPR / UnivFD — three independent AIGC detectors.
-    # TruFor remains optional for surreal OOD localisation.
-    # compression: generated images usually carry no camera CFA / JPEG history,
-    # which the profile reports as a usable side signal.
-    required: [effort, npr, univfd]
-    optional: [trufor, mvssnet, compression]
+    # Effort / SpecCLIP / UnivFD / NPR — four orthogonal AIGC detectors.
+    required: [effort, spec_clip, npr, univfd]
+    optional: [compression]
   aigc_video:
-    required: [effort, npr, univfd]
-    optional: [trufor]
+    required: [effort, spec_clip, npr, univfd]
+    optional: []
 
 # When a required operator fails, the job is marked failed instead of degraded.
 fail_on_required_error: false
@@ -44,8 +40,8 @@ secondary_validation:
     # Only operators that can consume the modality: planning an image-only
     # localiser for a video does not add a cross-check, it adds a guaranteed
     # ValueError to the evidence chain.
-    image: [mvssnet, psccnet, wavelet]
-    video: [psccnet, pyvhr, optical_flow]
+    image: [mvssnet, wavelet]
+    video: [pyvhr, optical_flow]
     audio: [spectrogram]
     av: [pyvhr, optical_flow, spectrogram]
   # Max number of cross-check tools to add.

@@ -15,16 +15,16 @@ interface Props {
 }
 
 const AXIS = '#6d8492';
-const GRID = '#1a262f';
+const GRID = '#dce5f1';
 const MONO = 'IBM Plex Mono, Consolas, monospace';
 
 const TOOLTIP = {
-  backgroundColor: '#101a22',
-  borderColor: '#273842',
+  backgroundColor: '#ffffff',
+  borderColor: '#d4dfed',
   borderWidth: 1,
   padding: [7, 10],
-  textStyle: { color: '#e8eef4', fontSize: 11, fontFamily: MONO },
-  extraCssText: 'box-shadow: 0 18px 40px -20px rgba(0,0,0,.9); border-radius: 4px;',
+  textStyle: { color: '#344b69', fontSize: 11, fontFamily: MONO },
+  extraCssText: 'box-shadow: 0 18px 40px -20px rgba(35,62,100,.15); border-radius: 4px;',
 };
 
 /** Radar chart comparing each method's suspicion and reliability. */
@@ -49,7 +49,7 @@ export function ConfidenceRadar({ contributions }: Props) {
         center: ['50%', '45%'],
         splitNumber: 4,
         axisName: { color: AXIS, fontSize: 9.5, fontFamily: MONO },
-        splitArea: { areaStyle: { color: ['rgba(20,32,42,0.55)', 'rgba(13,20,26,0.55)'] } },
+        splitArea: { areaStyle: { color: ['rgba(229,237,250,0.55)', 'rgba(247,249,253,0.55)'] } },
         splitLine: { lineStyle: { color: GRID } },
         axisLine: { lineStyle: { color: GRID } },
       },

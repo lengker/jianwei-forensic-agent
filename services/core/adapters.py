@@ -168,8 +168,8 @@ class ForensicModelAdapter(ABC):
         result.tool = self.name
         result.modality = self.modality
         result.role = getattr(self, "role", "evidence")
-        result.backend = self.backend
-        result.status = status
+        result.backend = "heuristic" if self._fell_back_this_call else self.backend
+        result.status = str(raw.get("status") or status)
         result.latency_ms = int((time.perf_counter() - started) * 1000)
 
         # A fallback is not the model that was promised. Say so, and make the

@@ -18,7 +18,8 @@ INTERNAL_OPERATORS = {"face_tracking", "audio_extraction", "frame_sampling"}
 #: ``ValueError`` and a noisy failure in the evidence chain.
 TOOL_MODALITIES: Dict[str, set] = {
     "trufor": {"image", "video"},
-    "mvssnet": {"image"},
+    "fasnet": {"image", "video"},
+    "mvssnet": {"image", "video"},
     "psccnet": {"image", "video"},
     "catnet": {"image"},
     "compression": {"image"},
@@ -26,14 +27,17 @@ TOOL_MODALITIES: Dict[str, set] = {
     "wavelet": {"image", "video"},
     "noise": {"image", "video"},
     "effort": {"image", "video"},
+    "spec_clip": {"image", "video"},
+    "univfd": {"image", "video"},
     "npr": {"image", "video"},
-    "deepfakebench": {"video"},
-    "optical_flow": {"video"},
-    "temporal_consistency": {"video"},
+    "deepfakebench": {"video", "av"},
+    "optical_flow": {"video", "av"},
+    "temporal_consistency": {"video", "av"},
     "rppg": {"video", "av"},
     "rppg_toolbox": {"video", "av"},
     "pyvhr": {"video", "av"},
     "aasist": {"audio", "av"},
+    "lfcc_audio": {"audio", "av"},
     "spectrogram": {"audio", "av"},
 }
 

@@ -34,13 +34,15 @@ logger = get_logger(__name__)
 
 TOOL_LABEL_CN: Dict[str, str] = {
     "trufor": "图像篡改定位",
+    "fasnet": "频域伪影分割",
     "mvssnet": "多视角篡改检测",
     "psccnet": "像素级拼接检测",
     "fft": "频谱异常分析",
     "wavelet": "纹理异常分析",
     "noise": "噪声一致性检查",
-    "compression": "输入质量画像",
+    "compression": "输入质量画像与溯源",
     "effort": "AIGC 生成检测",
+    "spec_clip": "频空联合生成检测",
     "npr": "生成伪影残差检测",
     "univfd": "通用伪造判别",
     "deepfakebench": "视频伪造检测",
@@ -49,6 +51,7 @@ TOOL_LABEL_CN: Dict[str, str] = {
     "rppg": "生理信号（rPPG）",
     "pyvhr": "远程心率估计",
     "aasist": "音频伪造检测",
+    "lfcc_audio": "线性频谱相位鉴伪",
     "spectrogram": "声谱分析",
 }
 

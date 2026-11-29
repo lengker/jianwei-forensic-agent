@@ -9,7 +9,7 @@ interface Props {
 }
 
 const AXIS = '#6d8492';
-const GRID = '#1a262f';
+const GRID = '#dce5f1';
 const MONO = 'IBM Plex Mono, Consolas, monospace';
 
 /** rPPG physiological-signal panel: BPM series + SNR curve. */
@@ -24,12 +24,12 @@ export function RPPGChart({ metrics, height = 270 }: Props) {
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis' as const,
-        backgroundColor: '#101a22',
-        borderColor: '#273842',
+        backgroundColor: '#ffffff',
+        borderColor: '#d4dfed',
         borderWidth: 1,
         padding: [7, 10],
-        textStyle: { color: '#e8eef4', fontSize: 11, fontFamily: MONO },
-        extraCssText: 'box-shadow: 0 18px 40px -20px rgba(0,0,0,.9); border-radius: 4px;',
+        textStyle: { color: '#344b69', fontSize: 11, fontFamily: MONO },
+        extraCssText: 'box-shadow: 0 18px 40px -20px rgba(35,62,100,.15); border-radius: 4px;',
       },
       legend: {
         data: ['心率', 'SNR'],

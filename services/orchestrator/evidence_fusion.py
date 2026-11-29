@@ -37,6 +37,7 @@ logger = get_logger(__name__)
 # Which modality bucket a tool contributes to.
 MODALITY_OF_TOOL: Dict[str, str] = {
     "trufor": "image",
+    "fasnet": "image",
     "mvssnet": "image",
     "psccnet": "image",
     "catnet": "image",
@@ -45,6 +46,7 @@ MODALITY_OF_TOOL: Dict[str, str] = {
     "wavelet": "image",
     "noise": "image",
     "effort": "aigc",
+    "spec_clip": "aigc",
     "npr": "aigc",
     "univfd": "aigc",
     "deepfakebench": "video",
@@ -54,6 +56,7 @@ MODALITY_OF_TOOL: Dict[str, str] = {
     "rppg_toolbox": "physiological",
     "pyvhr": "physiological",
     "aasist": "audio",
+    "lfcc_audio": "audio",
     "spectrogram": "audio",
 }
 
@@ -126,6 +129,9 @@ def _condition_factors(
     settings = get_settings()
     config = (settings.thresholds or {}).get("conditioning", {}) or {}
     conditioned = set(config.get("conditioned_tools") or ["trufor", "mvssnet", "psccnet"])
+    degraded_boost = {
+        str(k): float(v) for k, v in (config.get("degraded_boost_tools") or {}).items()
+    }
     min_quality = float(config.get("min_quality", 80))
     quality_penalty = float(config.get("quality_penalty", 0.65))
     resample_threshold = float(config.get("resample_threshold", 0.5))
@@ -144,11 +150,12 @@ def _condition_factors(
         return {}, empty_parts, 1.0
 
     quality_factor = 1.0
+    quality_t = 0.0
     quality = float(profile.get("quality_estimate") or -1.0)
     if 0 < quality < min_quality:
         # Linear ramp: TruFor EER 0.091@clean → 0.239@q70 → 0.259@q50.
-        t = clamp((min_quality - quality) / max(1.0, min_quality * 0.5))
-        quality_factor = 1.0 - (1.0 - quality_penalty) * t
+        quality_t = clamp((min_quality - quality) / max(1.0, min_quality * 0.5))
+        quality_factor = 1.0 - (1.0 - quality_penalty) * quality_t
 
     resample_factor = 1.0
     if use_resample:
@@ -175,6 +182,8 @@ def _condition_factors(
     for tool in tools:
         if tool in conditioned:
             factors[tool] = round(combined, 4)
+        elif tool in degraded_boost and quality_t > 0.0:
+            factors[tool] = round(1.0 + (degraded_boost[tool] - 1.0) * quality_t, 4)
     return factors, parts, round(combined, 4)
 
 
@@ -222,6 +231,10 @@ def _split_results(
     min_rel = policy.min_reliability()
     for result in results:
         status = (result.status or "ok").lower()
+        if result.backend == "heuristic" and get_settings().model(result.tool).backend == "native":
+            missing.append({"tool": result.tool, "status": "unavailable",
+                            "reason": "检测模型未成功运行；备用规则仅作参考，不参与真假判断"})
+            continue
         if status in ("ok", ""):
             # Conditioning operators are allowed to be less "reliable" by design:
             # a heavily degraded input is exactly when the profile matters, and
@@ -587,6 +600,8 @@ def decide_verdict(
 def fuse(
     results: List[ToolResult],
     planned: Optional[Iterable[str]] = None,
+    *,
+    analysis_mode: Optional[str] = None,
 ) -> FusionResult:
     """Fuse tool results into a global verdict."""
     settings = get_settings()
@@ -611,6 +626,18 @@ def fuse(
     gated_results: List[ToolResult] = []
     fusion_pool: List[ToolResult] = []
     for result in results:
+        # A camera-looking generated image can be pristine (no local edit).
+        # Localisation negatives therefore cannot refute generation evidence.
+        outside_task = (
+            analysis_mode == "aigc"
+            and MODALITY_OF_TOOL.get(result.tool) not in ("aigc",)
+            and result.tool not in conditioning_names()
+        )
+        if outside_task:
+            gated_tools.append({"tool": result.tool, "pass": False, "weight": 0.0,
+                                "feature_only": True, "reason": "局部修改检查仅供参考，不参与 AI 生成判断"})
+            gated_results.append(result)
+            continue
         decision = gate_decide(result.tool)
         if not decision.passed:
             gated_tools.append(decision.to_dict())
@@ -619,6 +646,9 @@ def fuse(
         fusion_pool.append(result)
 
     planned_for_fusion = [t for t in planned_list if gate_decide(t).passed]
+    if analysis_mode == "aigc":
+        planned_for_fusion = [t for t in planned_for_fusion
+                              if MODALITY_OF_TOOL.get(t) == "aigc" or t in conditioning_names()]
     usable, missing = _split_results(fusion_pool)
 
     # Conditioning operators describe the input; they never enter the score,
@@ -681,7 +711,7 @@ def fuse(
             effective_fake(
                 item,
                 warnings_out=calibration_warnings,
-                shrink=condition_factors.get(item.tool, 1.0),
+                shrink=min(1.0, condition_factors.get(item.tool, 1.0)),
             )
             for item in items
         ]
@@ -698,7 +728,7 @@ def fuse(
                     "modality": bucket,
                     "fake_score": round(score, 6),
                     "reliability": round(item.reliability_score, 6),
-                    "reliability_effective": round(item.reliability_score * cond, 6),
+                    "reliability_effective": round(min(1.0, item.reliability_score * cond), 6),
                     "trust": round(trust, 3),
                     "condition_factor": cond,
                     "weight": round(weight, 6),
@@ -795,6 +825,21 @@ def fuse(
         min_usable=min_usable,
         conf_floor=conf_floor,
     )
+
+    # Max aggregation is useful for recall, but one outlier is not corroboration.
+    # Preserve the suspicious evidence for review instead of labelling a real
+    # photograph synthetic on one detector's response alone.
+    if verdict == "manipulated" and "aigc" in active_buckets:
+        required = int(thresholds.get("aigc_min_positive_methods", 2))
+        cutoffs = thresholds.get("tool_thresholds", {}) or {}
+        positive = {r.tool for r in by_modality.get("aigc", [])
+                    if r.backend == "native" and effective_fake(r) >= float(cutoffs.get(r.tool, 0.5))}
+        if len(positive) < required:
+            verdict = "inconclusive"
+            inconclusive_reason = (
+                "仅有单一检测方法提示生成痕迹，其他方法未能相互印证；"
+                "暂不能认定为 AI 生成，请结合原始文件复核"
+            )
 
     # C1: unvalidated / decisive_allowed=false modalities may never issue a
     # hard genuine/manipulated call. Evidence rows stay in the report.

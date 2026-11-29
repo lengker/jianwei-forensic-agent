@@ -1,10 +1,10 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AnalysisMode } from '@/lib/types';
-import { Icon } from './Icon';
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AnalysisMode } from "@/lib/types";
+import { Icon } from "./Icon";
 
-type Tab = 'image' | 'video' | 'audio';
+type Tab = "image" | "video" | "audio";
 
 interface Props {
   onAnalyze: (file: File, mode: AnalysisMode) => Promise<void>;
@@ -13,42 +13,84 @@ interface Props {
 }
 
 const ACCEPT: Record<Tab, string> = {
-  image: 'image/jpeg,image/png,image/bmp,image/tiff,image/webp',
-  video: 'video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm',
-  audio: 'audio/wav,audio/mpeg,audio/flac,audio/mp4,audio/aac,audio/ogg',
+  image: "image/jpeg,image/png,image/bmp,image/tiff,image/webp",
+  video:
+    "video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm",
+  audio: "audio/wav,audio/mpeg,audio/flac,audio/mp4,audio/aac,audio/ogg",
 };
 
-const TABS: Array<{ key: Tab; label: string; icon: 'image' | 'video' | 'audio' }> = [
-  { key: 'image', label: '图像', icon: 'image' },
-  { key: 'video', label: '视频', icon: 'video' },
-  { key: 'audio', label: '音频', icon: 'audio' },
+const TABS: Array<{
+  key: Tab;
+  label: string;
+  icon: "image" | "video" | "audio";
+}> = [
+  { key: "image", label: "图像检材", icon: "image" },
+  { key: "video", label: "视频检材", icon: "video" },
+  { key: "audio", label: "音频检材", icon: "audio" },
 ];
 
 const FORMATS: Record<Tab, string> = {
-  image: 'JPG PNG BMP TIFF WEBP',
-  video: 'MP4 MOV AVI MKV WEBM',
-  audio: 'WAV MP3 FLAC M4A AAC OGG',
+  image: "支持 JPG · PNG · BMP · TIFF · WEBP",
+  video: "支持 MP4 · MOV · AVI · MKV · WEBM",
+  audio: "支持 WAV · MP3 · FLAC · M4A · AAC · OGG",
 };
 
 const SAMPLES_FORENSICS: Array<{
   label: string;
   file: string;
-  icon: 'image' | 'video' | 'audio' | 'target';
+  icon: "image" | "video" | "audio" | "target";
+  type: string;
 }> = [
-  { label: '自然图像', file: 'sample_photo.jpg', icon: 'image' },
-  { label: '拼接篡改', file: 'sample_tampered.jpg', icon: 'target' },
-  { label: '视频片段', file: 'sample_video.mp4', icon: 'video' },
-  { label: '音频片段', file: 'sample_audio.wav', icon: 'audio' },
+  {
+    label: "自然图像",
+    file: "sample_photo.jpg",
+    icon: "image",
+    type: "真实照片",
+  },
+  {
+    label: "拼接篡改",
+    file: "sample_tampered.jpg",
+    icon: "target",
+    type: "局部拼接",
+  },
+  {
+    label: "伪造视频",
+    file: "sample_video.mp4",
+    icon: "video",
+    type: "Deepfake",
+  },
+  {
+    label: "音频片段",
+    file: "sample_audio.wav",
+    icon: "audio",
+    type: "语音取证",
+  },
 ];
 
 const SAMPLES_AIGC: Array<{
   label: string;
   file: string;
-  icon: 'image' | 'video' | 'audio' | 'target';
+  icon: "image" | "video" | "audio" | "target";
+  type: string;
 }> = [
-  { label: '真实照片', file: 'sample_photo.jpg', icon: 'image' },
-  { label: 'AIGC伪造(ProGAN)', file: 'sample_aigc.png', icon: 'target' },
-  { label: '视频片段', file: 'sample_video.mp4', icon: 'video' },
+  {
+    label: "真实照片",
+    file: "sample_photo.jpg",
+    icon: "image",
+    type: "真机拍摄",
+  },
+  {
+    label: "AI 生成示例",
+    file: "sample_aigc.png",
+    icon: "target",
+    type: "AI 生成",
+  },
+  {
+    label: "合成视频",
+    file: "sample_video.mp4",
+    icon: "video",
+    type: "AI 视频",
+  },
 ];
 
 function formatSize(bytes: number): string {
@@ -59,75 +101,100 @@ function formatSize(bytes: number): string {
 
 /**
  * Sample intake for the inspection bench.
- *
- * The drop zone is mounted on a shallow 3D tray that tips toward the
- * pointer, and a scan beam sweeps across it while the analysis runs.
- * "开始分析" stays disabled until a file has actually been chosen.
  */
 const MISSIONS: Array<{
   key: AnalysisMode;
   label: string;
   hint: string;
+  icon: "shield" | "sparkles";
+  badge: string;
 }> = [
   {
-    key: 'forensics',
-    label: '篡改取证',
-    hint: '定位拼接 / Deepfake / 局部篡改（TruFor · MVSS · PSCC）',
+    key: "forensics",
+    label: "修改痕迹检查",
+    hint: "寻找局部修改与拼接留下的痕迹",
+    icon: "shield",
+    badge: "多模型协同",
   },
   {
-    key: 'aigc',
-    label: 'AIGC生成检测',
-    hint: '判定整图是否由生成模型产生（Effort · GenImage）',
+    key: "aigc",
+    label: "AI 生成检查",
+    hint: "分析整幅图像中的 AI 生成特征",
+    icon: "sparkles",
+    badge: "AI 伪影检测",
   },
 ];
 
 export function UploadPanel({ onAnalyze, busy, error }: Props) {
-  const [mode, setMode] = useState<AnalysisMode>('forensics');
-  const [tab, setTab] = useState<Tab>('image');
+  const [mode, setMode] = useState<AnalysisMode>("forensics");
+  const [tab, setTab] = useState<Tab>("image");
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+  const [sampleError, setSampleError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file || !file.type.startsWith("image/")) {
+      setPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (mode === 'aigc' && tab === 'audio') setTab('image');
+    if (mode === "aigc" && tab === "audio") setTab("image");
   }, [mode, tab]);
 
   // Pointer-driven tilt on the tray.
-  const handlePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const rect = stage.getBoundingClientRect();
-    const px = (event.clientX - rect.left) / rect.width - 0.5;
-    const py = (event.clientY - rect.top) / rect.height - 0.5;
-    stage.style.setProperty('--tilt-x', `${(-py * 7).toFixed(2)}deg`);
-    stage.style.setProperty('--tilt-y', `${(px * 9).toFixed(2)}deg`);
-  }, []);
+  const handlePointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const stage = stageRef.current;
+      if (!stage || matchMedia("(prefers-reduced-motion: reduce)").matches)
+        return;
+      const rect = stage.getBoundingClientRect();
+      const px = (event.clientX - rect.left) / rect.width - 0.5;
+      const py = (event.clientY - rect.top) / rect.height - 0.5;
+      stage.style.setProperty("--tilt-x", `${(-py * 6).toFixed(2)}deg`);
+      stage.style.setProperty("--tilt-y", `${(px * 8).toFixed(2)}deg`);
+    },
+    [],
+  );
 
   const resetTilt = useCallback(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    stage.style.setProperty('--tilt-x', '0deg');
-    stage.style.setProperty('--tilt-y', '0deg');
+    stage.style.setProperty("--tilt-x", "0deg");
+    stage.style.setProperty("--tilt-y", "0deg");
   }, []);
 
   useEffect(() => {
     if (busy) return;
     const stage = stageRef.current;
     if (!stage) return;
-    stage.classList.remove('tilting');
+    stage.classList.remove("tilting");
   }, [busy]);
 
-  const pick = (next: File) => setFile(next);
+  const pick = (next: File) => {
+    if (!busy) {
+      setFile(next);
+      setSampleError(null);
+    }
+  };
 
   const loadSample = async (name: string) => {
     setLoadingSample(true);
+    setSampleError(null);
     try {
       const response = await fetch(`/samples/${name}`);
-      if (!response.ok) return;
+      if (!response.ok) throw new Error("sample unavailable");
       const blob = await response.blob();
       pick(new File([blob], name, { type: blob.type }));
+    } catch {
+      setSampleError("示例加载失败，请重试或上传本地文件。");
     } finally {
       setLoadingSample(false);
     }
@@ -136,16 +203,17 @@ export function UploadPanel({ onAnalyze, busy, error }: Props) {
   const canAnalyze = !!file && !busy && !loadingSample;
 
   return (
-    <div className="sheet">
+    <div className="sheet wb-upload">
       <div className="section">
         <div className="section-head">
           <span className="section-mark" />
-          <h3 className="section-title">提交检材</h3>
+          <h3 className="section-title">新建取证分析</h3>
           <span className="section-aside">
-            {mode === 'aigc' ? 'Effort AIGC' : '14 operators'}
+            {busy ? "正在处理" : "选择模式并上传文件"}
           </span>
         </div>
 
+        {/* 任务模式切换 */}
         <div className="mission-switch" role="radiogroup" aria-label="分析任务">
           {MISSIONS.map((item) => (
             <button
@@ -153,26 +221,56 @@ export function UploadPanel({ onAnalyze, busy, error }: Props) {
               type="button"
               role="radio"
               aria-checked={mode === item.key}
-              className={`mission-card ${mode === item.key ? 'active' : ''}`}
+              className={`mission-card ${mode === item.key ? "active" : ""}`}
               disabled={busy}
-              onClick={() => setMode(item.key)}
+              onClick={() => {
+                setMode(item.key);
+                setFile(null);
+              }}
             >
-              <span className="mission-label">{item.label}</span>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 4,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                  <span
+                    style={{
+                      display: "grid",
+                      placeItems: "center",
+                      color:
+                        mode === item.key ? "var(--teal)" : "var(--ink-dim)",
+                    }}
+                  >
+                    <Icon name={item.icon} size={15} />
+                  </span>
+                  <span className="mission-label">{item.label}</span>
+                </div>
+                <span className="tag" style={{ fontSize: 9.5 }}>
+                  {item.badge}
+                </span>
+              </div>
               <span className="mission-hint">{item.hint}</span>
             </button>
           ))}
         </div>
 
-        {error && (
-          <div className="error-banner">
+        {(error || sampleError) && (
+          <div
+            className="error-banner"
+            style={{ marginTop: 8, marginBottom: 12 }}
+          >
             <span className="ico">
               <Icon name="alert" size={15} />
             </span>
-            {error}
+            {error || sampleError}
           </div>
         )}
 
-        <div className="upload-grid">
+        <div className="upload-grid" style={{ marginTop: 10 }}>
           <div className="tray">
             <div
               className="tray-stage"
@@ -182,12 +280,19 @@ export function UploadPanel({ onAnalyze, busy, error }: Props) {
             >
               <span className="tray-grid" aria-hidden="true" />
 
+              {/* 格式标签页 */}
               <div className="upload-tabs" role="tablist" aria-label="检材类型">
-                {TABS.filter((item) => mode !== 'aigc' || item.key !== 'audio').map((item) => (
+                {TABS.filter(
+                  (item) => mode !== "aigc" || item.key !== "audio",
+                ).map((item) => (
                   <button
                     key={item.key}
-                    className={`tab ${tab === item.key ? 'active' : ''}`}
-                    onClick={() => setTab(item.key)}
+                    className={`tab ${tab === item.key ? "active" : ""}`}
+                    onClick={() => {
+                      setTab(item.key);
+                      setFile(null);
+                    }}
+                    disabled={busy}
                     type="button"
                     role="tab"
                     aria-selected={tab === item.key}
@@ -200,9 +305,22 @@ export function UploadPanel({ onAnalyze, busy, error }: Props) {
                 ))}
               </div>
 
+              {/* 上传拖拽区域 */}
               <div
-                className={`upload-drop ${dragging ? 'dragging' : ''} ${file ? 'has-file' : ''}`}
-                onClick={() => inputRef.current?.click()}
+                className={`upload-drop ${dragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
+                role="button"
+                tabIndex={busy ? -1 : 0}
+                aria-disabled={busy}
+                aria-label="选择检材文件"
+                onKeyDown={(event) => {
+                  if (!busy && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    inputRef.current?.click();
+                  }
+                }}
+                onClick={() => {
+                  if (!busy) inputRef.current?.click();
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragging(true);
@@ -215,44 +333,74 @@ export function UploadPanel({ onAnalyze, busy, error }: Props) {
                   if (dropped && dropped.length) pick(dropped[0]);
                 }}
               >
-                <div className="upload-icon">
-                  <Icon name={file ? 'check' : 'upload'} size={19} />
-                </div>
-                <h3>{file ? '检材已就绪' : '拖拽检材到此处，或点击选择'}</h3>
+                {preview ? (
+                  <img
+                    className="wb-file-preview"
+                    src={preview}
+                    alt="待分析检材预览"
+                  />
+                ) : (
+                  <div className="upload-icon">
+                    <Icon
+                      name={file ? "check" : "upload"}
+                      size={30}
+                      strokeWidth={1.5}
+                    />
+                  </div>
+                )}
+                <h3>{file ? "检材已就绪" : "将检材拖放至此处"}</h3>
+                <p className="wb-upload-prompt">
+                  {file ? (
+                    file.name
+                  ) : (
+                    <>
+                      或 <span>选择本地文件</span> 开始分析
+                    </>
+                  )}
+                </p>
                 <div className="upload-formats">{FORMATS[tab]}</div>
                 <input
                   ref={inputRef}
                   type="file"
+                  disabled={busy}
                   accept={ACCEPT[tab]}
-                  style={{ display: 'none' }}
+                  style={{ display: "none" }}
                   onChange={(e) => {
                     const picked = e.target.files;
                     if (picked && picked.length) pick(picked[0]);
-                    e.target.value = '';
+                    e.target.value = "";
                   }}
                 />
               </div>
 
-              {/* 分析进行中：光束扫过检材 */}
-              <div className={`scanbeam ${busy ? 'active' : ''}`} aria-hidden="true" />
+              {/* 分析进行中：光束扫描动效 */}
+              <div
+                className={`scanbeam ${busy ? "active" : ""}`}
+                aria-hidden="true"
+              />
 
+              {/* 已选文件卡片 */}
               {file && (
-                <div className="file-slip">
+                <div className="file-slip" style={{ marginTop: 12 }}>
                   <span className="ico">
                     <Icon name="file" size={16} />
                   </span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="file-slip-name">{file.name}</div>
                     <div className="file-slip-meta">
-                      {formatSize(file.size)} · {file.type || 'unknown'}
+                      {formatSize(file.size)} · {file.type || "二进制检材"}
                     </div>
                   </div>
                   <button
                     type="button"
                     className="file-slip-clear"
-                    onClick={() => setFile(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setFile(null);
+                    }}
                     aria-label="移除检材"
                     disabled={busy}
+                    title="移除此检材"
                   >
                     <Icon name="x" size={13} />
                   </button>
@@ -260,42 +408,92 @@ export function UploadPanel({ onAnalyze, busy, error }: Props) {
               )}
             </div>
 
+            {/* 开始分析按钮 */}
             <button
               type="button"
               className="btn btn-primary btn-lg"
-              style={{ width: '100%', marginTop: 22 }}
+              style={{ width: "100%", marginTop: 18 }}
               disabled={!canAnalyze}
               onClick={() => {
                 if (file) void onAnalyze(file, mode);
               }}
             >
-              <Icon name={busy ? 'clock' : 'scan'} size={15} />
-              {busy ? '分析中…' : mode === 'aigc' ? '开始 AIGC 检测' : '开始篡改取证'}
+              <Icon name={busy ? "clock" : "scan"} size={16} strokeWidth={2} />
+              {busy
+                ? "鉴定分析正在进行…"
+                : mode === "aigc"
+                  ? "开始 AI 生成检查"
+                  : "开始检查修改痕迹"}
             </button>
           </div>
 
-          <div>
+          {/* 内置样例检材 */}
+          <div className="wb-samples">
             <div className="section-head" style={{ marginBottom: 10 }}>
               <span className="section-mark amber" />
-              <h3 className="section-title" style={{ fontSize: 12 }}>
-                内置检材
+              <h3 className="section-title" style={{ fontSize: 11.5 }}>
+                没有检材？试试示例
               </h3>
             </div>
             <div className="sample-list">
-              {(mode === 'aigc' ? SAMPLES_AIGC : SAMPLES_FORENSICS).map((sample) => (
-                <button
-                  key={`${mode}-${sample.file}`}
-                  type="button"
-                  className={`sample-btn ${file?.name === sample.file ? 'selected' : ''}`}
-                  disabled={busy || loadingSample}
-                  onClick={() => void loadSample(sample.file)}
-                >
-                  <span className="ico">
-                    <Icon name={sample.icon} size={14} />
-                  </span>
-                  {sample.label}
-                </button>
-              ))}
+              {(mode === "aigc" ? SAMPLES_AIGC : SAMPLES_FORENSICS).map(
+                (sample) => (
+                  <button
+                    key={`${mode}-${sample.file}`}
+                    type="button"
+                    className={`sample-btn ${file?.name === sample.file ? "selected" : ""}`}
+                    disabled={busy || loadingSample}
+                    onClick={() => void loadSample(sample.file)}
+                    title={`加载预置样本：${sample.label}`}
+                  >
+                    <span className="wb-sample-thumb">
+                      {sample.icon === "image" || sample.icon === "target" ? (
+                        <img src={`/samples/${sample.file}`} alt="" />
+                      ) : (
+                        <Icon name={sample.icon} size={24} />
+                      )}
+                    </span>
+                    <span>{sample.label}</span>
+                    <span
+                      style={{
+                        fontSize: 9,
+                        opacity: 0.65,
+                        marginLeft: 2,
+                        fontFamily: "var(--mono)",
+                      }}
+                    >
+                      [{sample.type}]
+                    </span>
+                  </button>
+                ),
+              )}
+            </div>
+            <div
+              className="wb-intake-note"
+              style={{
+                padding: "10px 14px",
+                fontSize: 11.5,
+                color: "var(--ink-dim)",
+                lineHeight: 1.6,
+                background: "var(--panel-2)",
+                borderRadius: "var(--r-md)",
+                margin: "0 14px 14px",
+                border: "1px solid var(--rule-soft)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  color: "var(--teal)",
+                  fontWeight: 600,
+                  marginBottom: 4,
+                }}
+              >
+                <Icon name="info" size={13} /> 取证说明
+              </div>
+              建议使用原始、高质量检材。压缩或重编码可能削弱检测能力，未发现异常不代表绝对真实。
             </div>
           </div>
         </div>

@@ -1,5 +1,7 @@
 'use client';
 
+import React from 'react';
+
 /**
  * Inline SVG icon set.
  *
@@ -27,7 +29,12 @@ export type IconName =
   | 'layers'
   | 'target'
   | 'play'
-  | 'scan';
+  | 'scan'
+  | 'sparkles'
+  | 'search'
+  | 'info'
+  | 'terminal'
+  | 'refresh';
 
 const PATHS: Record<IconName, JSX.Element> = {
   shield: (
@@ -143,20 +150,56 @@ const PATHS: Record<IconName, JSX.Element> = {
       <path d="M4 12h16" />
     </>
   ),
+  sparkles: (
+    <>
+      <path d="m12 3 1.9 4.8L18.7 9.7l-4.8 1.9L12 16.5l-1.9-4.9L5.3 9.7l4.8-1.9L12 3Z" />
+      <path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8h.01" />
+      <path d="M11 12h1v4h1" />
+    </>
+  ),
+  terminal: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="m7 9 3 3-3 3" />
+      <path d="M13 15h4" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 4v5h-5" />
+      <path d="M4 20v-5h5" />
+      <path d="M19.5 9A8.5 8.5 0 0 0 5.2 6.8L4 9" />
+      <path d="M4.5 15a8.5 8.5 0 0 0 14.3 2.2L20 15" />
+    </>
+  ),
 };
 
-interface IconProps {
+export interface IconProps {
   name: IconName;
   size?: number;
   className?: string;
   strokeWidth?: number;
+  style?: React.CSSProperties;
 }
 
 /** Renders a single-line SVG icon. */
-export function Icon({ name, size = 15, className, strokeWidth = 1.6 }: IconProps) {
+export function Icon({ name, size = 15, className, strokeWidth = 1.6, style }: IconProps) {
   return (
     <svg
       className={className}
+      style={style}
       width={size}
       height={size}
       viewBox="0 0 24 24"

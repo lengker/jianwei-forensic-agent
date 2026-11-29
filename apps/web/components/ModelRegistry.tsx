@@ -44,9 +44,9 @@ export function ModelRegistry({ models }: Props) {
           共 {entries.length} 种方法
         </span>
         <span style={{ display: 'flex', gap: 5 }}>
-          <span className="tag badge-native">正式模型 {nativeCount}</span>
+          <span className="tag badge-native">检测模型 {nativeCount}</span>
           <span className="tag badge-heuristic">
-            备用规则 {entries.length - nativeCount}
+            辅助规则 {entries.length - nativeCount}
           </span>
         </span>
       </div>
@@ -62,7 +62,7 @@ export function ModelRegistry({ models }: Props) {
                 {meta?.enabled === false && <span className="tag">关闭</span>}
               </div>
               <div className="registry-sub">
-                {meta?.backend === 'native' ? '正式模型' : '备用规则'} · {name}
+                {meta?.backend === 'native' ? '检测模型' : '辅助规则'} · {name}
               </div>
             </div>
           </div>

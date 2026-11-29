@@ -224,6 +224,8 @@ class NPRAdapter(ForensicModelAdapter):
         }
 
     def _predict_heuristic(self, image: np.ndarray) -> Dict[str, Any]:
+        self._fell_back_this_call = True
+
         import cv2
 
         rgb = np.asarray(image, dtype=np.float32)

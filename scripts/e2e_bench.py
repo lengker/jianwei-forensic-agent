@@ -23,7 +23,7 @@ from playwright.sync_api import Page, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 SHOTS = ROOT / "data" / "screenshots"
 
-WEB = "http://127.0.0.1:3000"
+WEB = "http://127.0.0.1:3000/workspace"
 
 
 def _wait_for_verdict(page: Page, timeout_ms: int = 90_000) -> None:

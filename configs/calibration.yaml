@@ -1,4 +1,4 @@
-version: '2026-11-02'
+version: '2026-11-21'
 fitted_on: eval/manifests/images_aigc.jsonl#dev#genimage_tiny
 fitted_on_list:
 - none
@@ -95,3 +95,60 @@ tools:
     reliability_curve: eval/reports/calibration/univfd_reliability.json
     reliability_png: eval/reports/calibration/univfd_reliability.png
     threshold_fpr5: 0.6046511627906977
+  fasnet:
+    method: isotonic
+    file: configs/isotonic/fasnet.json
+    calibrated: true
+    n: 1000
+    auc: 0.93162
+    eer_at_fit: 0.14100000000000001
+    uniq_at_fit: 998
+    brier: 0.09705998544686727
+    reliability_curve: eval/reports/calibration/fasnet_reliability.json
+    threshold_fpr5: 0.8286
+  spec_clip:
+    method: isotonic
+    file: configs/isotonic/spec_clip.json
+    calibrated: true
+    n: 361
+    auc: 0.9877936293198869
+    eer_at_fit: 0.06370680113147215
+    uniq_at_fit: 359
+    brier: 0.032790331770826964
+    reliability_curve: eval/reports/calibration/spec_clip_reliability.json
+    threshold_fpr5: 0.5
+  lfcc_audio:
+    method: isotonic
+    file: configs/isotonic/lfcc_audio.json
+    calibrated: true
+    n: 210
+    auc: 0.9856666666666667
+    eer_at_fit: 0.07
+    uniq_at_fit: 210
+    brier: 0.03283882783882784
+    reliability_curve: eval/reports/calibration/lfcc_audio_reliability.json
+    threshold_fpr5: 0.625
+  deepfakebench:
+    method: platt
+    space: raw
+    a: 3.093221824980429
+    b: -1.615834253339717
+    calibrated: true
+    n: 70
+    auc: 0.9110204081632653
+    eer_at_fit: 0.17142857142857143
+    uniq_at_fit: 70
+    brier: 0.151621416382273
+    reliability_curve: eval/reports/calibration/deepfakebench_reliability.json
+    threshold_fpr5: 0.6384
+  aasist:
+    method: isotonic
+    file: configs/isotonic/aasist.json
+    calibrated: true
+    n: 210
+    auc: 0.9893333333333333
+    eer_at_fit: 0.051666666666666666
+    uniq_at_fit: 162
+    brier: 0.029982363315696647
+    reliability_curve: eval/reports/calibration/aasist_reliability.json
+    threshold_fpr5: 0.6667

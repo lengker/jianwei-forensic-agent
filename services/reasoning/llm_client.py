@@ -46,29 +46,29 @@ def _load_yaml_config() -> Dict[str, Any]:
 
 def reasoning_config() -> Dict[str, Any]:
     config = _load_yaml_config()
-    if os.getenv("LLM_BASE_URL"):
-        config["base_url"] = os.environ["LLM_BASE_URL"]
-    if os.getenv("LLM_MODEL"):
-        config["model"] = os.environ["LLM_MODEL"]
+    # The API key reader already supports .env. Endpoint/model must follow the
+    # same precedence, including workers launched without dotenv initialization.
+    from dotenv import dotenv_values
+    local = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
+    for name, field in (("LLM_BASE_URL", "base_url"), ("LLM_MODEL", "model")):
+        value = os.getenv(name) or local.get(name)
+        if value:
+            config[field] = str(value).strip()
     return config
 
 
 def api_key() -> str:
     """Read the key from the environment or ``.env`` — never from git-tracked YAML."""
+    from dotenv import dotenv_values
+    local = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
+    # A project-specific LLM key must beat unrelated SDK credentials inherited
+    # from the host (e.g. OPENAI_API_KEY used by another application).
     for name in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
-        value = (os.getenv(name) or "").strip()
-        if value:
-            return value
-    env_path = Path(__file__).resolve().parents[2] / ".env"
-    if env_path.exists():
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            name, _, value = line.partition("=")
-            if name.strip() in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
-                return value.strip().strip('"').strip("'")
+        value = os.getenv(name) or local.get(name)
+        if value and str(value).strip():
+            return str(value).strip()
     return ""
+
 
 
 def is_enabled() -> bool:
@@ -168,8 +168,7 @@ def complete(
                 break
             except urllib.error.HTTPError as exc:
                 detail = exc.read()[:300].decode("utf-8", "replace")
-                logger.warning("reasoning: HTTP %s from %s model=%s (%s)",
-                               exc.code, url, model, detail)
+                logger.warning("reasoning: HTTP %s model=%s", exc.code, model)
                 if exc.code in (401, 403):
                     return None
                 if exc.code == 400 and "response_format" in detail:

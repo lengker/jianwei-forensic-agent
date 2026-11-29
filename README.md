@@ -144,7 +144,7 @@ npm install
 npm run dev
 ```
 
-打开 <http://localhost:3000>，上传或拖入样本即可看到实时证据链。
+打开 <http://localhost:3000> 查看鉴微产品首页，点击「进入工作台」或直接访问 <http://localhost:3000/workspace>，上传或拖入样本即可看到实时证据链。
 
 ### 6. 访问鉴权
 

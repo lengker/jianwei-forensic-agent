@@ -4,7 +4,7 @@ const nextConfig = {
   // The dev server is reached through both localhost and 127.0.0.1.
   allowedDevOrigins: ['localhost', '127.0.0.1'],
   async rewrites() {
-    const api = process.env.API_BASE_URL || 'http://localhost:8000';
+    const api = (process.env.API_BASE_URL || 'http://127.0.0.1:8000').trim();
     return [
       // The whole API is proxied through the Next server so the browser
       // only ever talks to a single origin. That removes the CORS
