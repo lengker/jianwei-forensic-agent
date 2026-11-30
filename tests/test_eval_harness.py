@@ -68,8 +68,14 @@ def test_smoke_manifests_exist_after_fetch():
     assert any(r.label == 0 for r in rows)
     assert any(r.label == 1 for r in rows)
     has_eval_data = (ROOT / "eval" / "data").exists()
+    has_eval_derived = (ROOT / "eval" / "derived").exists()
     for row in rows:
-        if has_eval_data or row.source == "local_smoke":
+        rel_posix = row.path.replace("\\", "/")
+        in_gitignored_data = rel_posix.startswith("eval/data/")
+        in_gitignored_derived = rel_posix.startswith("eval/derived/")
+        if (in_gitignored_data and has_eval_data) or (in_gitignored_derived and has_eval_derived) or (
+            not in_gitignored_data and not in_gitignored_derived
+        ):
             assert row.resolve(ROOT).exists()
         assert row.label in (0, 1)
     assert aigc.exists()
