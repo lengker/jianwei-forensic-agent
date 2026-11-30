@@ -764,13 +764,31 @@ def fuse(
                 if all_calibrated and scores
                 else float(acc / total_weight)
             )
+            if active_preset is not None and all_calibrated and scores:
+                from services.orchestrator.meta_fuser import refine_bucket_score
+
+                score = refine_bucket_score(
+                    bucket,
+                    float(score),
+                    items,
+                    scores,
+                    quality_profile,
+                    policy_name,
+                    tool_thresholds=thresholds.get("tool_thresholds") or {},
+                )
         else:
             score = acc / total_weight
             if active_preset is not None:
                 from services.orchestrator.meta_fuser import refine_bucket_score
 
                 score = refine_bucket_score(
-                    bucket, float(score), items, scores, quality_profile, policy_name
+                    bucket,
+                    float(score),
+                    items,
+                    scores,
+                    quality_profile,
+                    policy_name,
+                    tool_thresholds=thresholds.get("tool_thresholds") or {},
                 )
         per_modality[bucket] = round(float(score), 6)
         modality_scores.append((bucket, float(score), float(modality_weights.get(bucket, 1.0))))
@@ -867,20 +885,45 @@ def fuse(
 
     # Max aggregation is useful for recall, but one outlier is not corroboration.
     # Preserve the suspicious evidence for review instead of labelling a real
-    # photograph synthetic on one detector's response alone.
+    # photograph synthetic on one detector's response alone — UNLESS in `auto` mode
+    # the spatial-frequency tamper channel independently convicts or cross-corroborates!
     if verdict == "manipulated" and "aigc" in active_buckets:
-        aigc_dominant = analysis_mode != "auto" or float(per_modality.get("aigc", 0.0)) >= float(per_modality.get("image", 0.0))
-        if aigc_dominant:
-            required = int(thresholds.get("aigc_min_positive_methods", 2))
-            cutoffs = thresholds.get("tool_thresholds", {}) or {}
-            positive = {r.tool for r in by_modality.get("aigc", [])
-                        if r.backend == "native" and effective_fake(r) >= float(cutoffs.get(r.tool, 0.5))}
-            if len(positive) < required:
-                verdict = "inconclusive"
-                inconclusive_reason = (
-                    "仅有单一检测方法提示生成痕迹，其他方法未能相互印证；"
-                    "暂不能认定为 AI 生成，请结合原始文件复核"
-                )
+        required = int(thresholds.get("aigc_min_positive_methods", 2))
+        cutoffs = thresholds.get("tool_thresholds", {}) or {}
+        aigc_positive = {
+            r.tool
+            for r in by_modality.get("aigc", [])
+            if r.backend == "native" and effective_fake(r) >= float(cutoffs.get(r.tool, 0.5))
+        }
+        image_positive = {
+            r.tool
+            for r in by_modality.get("image", [])
+            if r.backend == "native"
+            and effective_fake(r, shrink=min(1.0, condition_factors.get(r.tool, 1.0)))
+            >= float(cutoffs.get(r.tool, 0.5))
+        }
+        img_score = float(per_modality.get("image", 0.0))
+        img_independently_convicts = (
+            analysis_mode == "auto"
+            and "image" in active_buckets
+            and img_score >= (1.0 - float(band[0]))
+        )
+        cross_channel_corroborated = (
+            analysis_mode == "auto"
+            and len(aigc_positive) >= 1
+            and len(image_positive) >= 1
+            and max(float(per_modality.get("aigc", 0.0)), img_score) >= (1.0 - float(band[0]))
+        )
+        if (
+            len(aigc_positive) < required
+            and not img_independently_convicts
+            and not cross_channel_corroborated
+        ):
+            verdict = "inconclusive"
+            inconclusive_reason = (
+                "仅有单一检测方法提示生成痕迹，其他方法未能相互印证；"
+                "暂不能认定为 AI 生成，请结合原始文件复核"
+            )
 
     # C1: unvalidated / decisive_allowed=false modalities may never issue a
     # hard genuine/manipulated call. Evidence rows stay in the report.

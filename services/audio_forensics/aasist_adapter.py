@@ -140,6 +140,11 @@ class AASISTAdapter(ForensicModelAdapter):
         """
         import torch
 
+        if sample_rate != 16000 and sample_rate > 0:
+            from services.media.audio_extractor import _resample
+
+            samples = _resample(samples.reshape(-1), sample_rate, 16000).reshape(-1)
+
         nb_samp = int(getattr(self, "_nb_samp", 64600))
         hop = max(1, nb_samp // 2)
         scores: List[float] = []

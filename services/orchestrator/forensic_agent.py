@@ -639,24 +639,35 @@ class ForensicAgent:
         already = set(by_tool.keys())
         extra: List[str] = []
         cascade_reason = ""
-        if aigc_s >= 0.80:
-            # UnivFD shares SpecCLIP's resident CLIP backbone (0 MB extra VRAM) + NPR (~90 MB)
-            extra = [t for t in ("univfd", "npr") if t not in already]
-            cascade_reason = f"首轮 AI 生成嫌疑显著 ({aigc_s:.2f})，零拷贝复用共享骨干追加生成互证，跳过冗余篡改模型"
-        elif trufor_s >= 0.80 and aigc_s < 0.35:
-            cands = ["fasnet", "mvssnet"] if (0 < q_est < 80) else ["mvssnet"]
-            extra = [t for t in cands if t not in already]
-            cascade_reason = f"首轮局部篡改嫌疑显著 ({trufor_s:.2f})，追加局部像素定位互证，跳过冗余 AIGC 大模型"
-        elif (q_est <= 0 or q_est >= 78) and trufor_s < 0.20 and aigc_s < 0.20:
-            # Fast clean pass: FAS-Net + zero-extra-VRAM UnivFD give 2 tamper + 2 AIGC votes!
+        if aigc_s >= 0.55 and trufor_s >= 0.50:
+            # Dual-threat candidate (e.g., AI local inpainting, CGI/cutout composite):
+            # corroborate BOTH AIGC and spatial-frequency localization channels!
+            extra = [t for t in ("effort", "univfd", "fasnet", "mvssnet") if t not in already]
+            cascade_reason = (
+                f"首轮生成 ({aigc_s:.2f}) 与局部篡改 ({trufor_s:.2f}) 双通道均显著，"
+                "联动全栈生成与空频定位算子双向互证"
+            )
+        elif aigc_s >= 0.55:
+            # Suspected AIGC: include Effort (AUC 0.993) + zero-extra-VRAM UnivFD + NPR
+            # so >=2 detectors can decisively convict true AIGC or 3-vs-1 suppress a lone outlier!
+            extra = [t for t in ("effort", "univfd", "npr") if t not in already]
+            cascade_reason = (
+                f"首轮 AI 生成嫌疑显著 ({aigc_s:.2f})，追加 Effort、UnivFD 与 NPR 四算子交叉互证"
+            )
+        elif trufor_s >= 0.45:
+            # Suspected local tamper: always run full 3-model localization jury (TruFor + FAS-Net + MVSS-Net)
+            extra = [t for t in ("fasnet", "mvssnet") if t not in already]
+            cascade_reason = (
+                f"首轮局部篡改信号显著 ({trufor_s:.2f})，追加空频 FAS-Net 与边缘 MVSS-Net 三模型联合定罪"
+            )
+        elif (q_est <= 0 or q_est >= 60) and trufor_s < 0.25 and aigc_s < 0.25:
+            # Fast clean pass: FAS-Net + zero-extra-VRAM UnivFD give 2 tamper + 2 AIGC clean votes!
             extra = [t for t in ("fasnet", "univfd") if t not in already]
-            cascade_reason = "检材画质良好且首轮双通道均呈强阴性，轻量双通道补证后快速放行"
+            cascade_reason = "首轮双通道均呈强阴性，轻量补齐空频与生成双票后快速裁决放行"
         else:
-            cands = ["fasnet", "mvssnet", "univfd", "effort"]
-            if 0 < q_est < 80:
-                cands.append("npr")
+            cands = ["fasnet", "mvssnet", "effort", "univfd", "npr"]
             extra = [t for t in cands if t not in already]
-            cascade_reason = "检材存在压缩退化或首轮信号位于边界带，按需流式激活全栈空频/生成多算子深度联检"
+            cascade_reason = "检材存在重压缩或首轮信号位于边界带，按需流式激活全栈多算子深度裁决"
 
         extra = [t for t in extra if self.settings.model(t).enabled]
         if not extra:
@@ -681,7 +692,10 @@ class ForensicAgent:
             stem="cascade",
             extra=payload,
         )
-        extra_results = run_operators(extra, context, max_workers=2)
+        from services.core.memory_manager import get_memory_manager
+
+        workers = 1 if get_memory_manager().effective_profile() == "low_memory" else 2
+        extra_results = run_operators(extra, context, max_workers=workers)
         self._attempted.extend(extra)
         for result in extra_results:
             self._record_tool_evidence(result)

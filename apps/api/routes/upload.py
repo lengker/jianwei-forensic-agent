@@ -147,7 +147,7 @@ async def upload(
     file: UploadFile = File(...),
     auto_start: bool = True,
     analysis_mode: str = Form("forensics"),
-    decision_policy: Optional[str] = Form(None),
+    decision_policy: Optional[str] = Form("enterprise_balanced"),
 ) -> UploadResponse:
     settings = settings_dep()
     storage = storage_dep()

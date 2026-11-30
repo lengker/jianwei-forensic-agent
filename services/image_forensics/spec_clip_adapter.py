@@ -280,12 +280,43 @@ class SpecCLIPAdapter(ForensicModelAdapter):
         h, w = rgb.shape[:2]
         if min(h, w) < 224:
             scale = 224.0 / max(1, min(h, w))
-            rgb = cv2.resize(rgb, (max(224, int(round(w * scale))), max(224, int(round(h * scale)))), interpolation=cv2.INTER_CUBIC)
+            rgb = cv2.resize(
+                rgb,
+                (max(224, int(round(w * scale))), max(224, int(round(h * scale)))),
+                interpolation=cv2.INTER_CUBIC,
+            )
             h, w = rgb.shape[:2]
+
+        # View 1: Native-pixel center 224x224 crop (preserves raw sensor noise, CFA & JPEG grid)
         cy, cx = (h - 224) // 2, (w - 224) // 2
         crops = [rgb[cy : cy + 224, cx : cx + 224]]
+
         if multi_crop and (h >= 280 or w >= 280):
-            crops.append(cv2.resize(rgb, (224, 224), interpolation=cv2.INTER_AREA))
+            # View 2: Aspect-ratio-preserving global view (resize short side -> 256, center 224x224).
+            # Avoids non-uniform squashing of 9:16 / 16:9 photos which creates synthetic 2D-FFT artefacts!
+            short_side = min(h, w)
+            if short_side > 256:
+                sc = 256.0 / float(short_side)
+                gh = max(224, int(round(h * sc)))
+                gw = max(224, int(round(w * sc)))
+                iso = cv2.resize(rgb, (gw, gh), interpolation=cv2.INTER_AREA)
+            else:
+                iso = rgb
+            gy, gx = (iso.shape[0] - 224) // 2, (iso.shape[1] - 224) // 2
+            crops.append(iso[gy : gy + 224, gx : gx + 224])
+
+            # View 3: Highest-detail native quadrant on high-res photos (catches focal subject vs blank background)
+            if h >= 448 and w >= 448:
+                quads = [
+                    rgb[h // 6 : h // 6 + 224, w // 6 : w // 6 + 224],
+                    rgb[h // 6 : h // 6 + 224, w - w // 6 - 224 : w - w // 6],
+                    rgb[h - h // 6 - 224 : h - h // 6, (w - 224) // 2 : (w - 224) // 2 + 224],
+                ]
+                best_q = max(
+                    quads,
+                    key=lambda q: float(np.std(q.astype(np.float32))),
+                )
+                crops.append(best_q)
         return crops
 
     def _predict_native(self, image: np.ndarray) -> Dict[str, Any]:

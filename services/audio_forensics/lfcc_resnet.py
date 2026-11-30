@@ -190,11 +190,9 @@ class LFCCAudioAdapter(ForensicModelAdapter):
 
     def _predict_native(self, samples: np.ndarray, sample_rate: int) -> Dict[str, Any]:
         if sample_rate != 16000 and sample_rate > 0:
-            # Linear resample to 16kHz
-            target_len = max(3200, int(round(samples.size * 16000.0 / sample_rate)))
-            xs = np.linspace(0.0, 1.0, samples.size, dtype=np.float32)
-            xt = np.linspace(0.0, 1.0, target_len, dtype=np.float32)
-            samples = np.interp(xt, xs, samples).astype(np.float32)
+            from services.media.audio_extractor import _resample
+
+            samples = _resample(samples, sample_rate, 16000).reshape(-1)
 
         win_len = 64000  # 4.0 seconds @ 16kHz
         hop = 32000

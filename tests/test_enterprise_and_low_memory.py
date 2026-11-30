@@ -127,3 +127,59 @@ def test_system_resource_and_batch_csv_endpoints(monkeypatch) -> None:
     r_csv = client.get(f"/enterprise/batch/{batch_id}/export.csv")
     assert r_csv.status_code == 200
     assert "企业自动分流动作" in r_csv.content.decode("utf-8-sig")
+
+
+def test_lone_aigc_outlier_suppressed_by_clean_majority() -> None:
+    # Real phone/WeChat selfie scenario: 3 native AIGC detectors say clean (~0.01),
+    # 1 detector has a false-alarm spike (0.85). Under enterprise_balanced,
+    # 3-vs-1 majority suppresses the outlier cleanly into `genuine` (`auto_pass`).
+    inputs = [
+        _tool("spec_clip", 0.85),
+        _tool("effort", 0.005),
+        _tool("univfd", 0.05),
+        _tool("npr", 0.01),
+    ]
+    res = fuse(
+        inputs,
+        planned=["spec_clip", "effort", "univfd", "npr"],
+        analysis_mode="aigc",
+        decision_policy="enterprise_balanced",
+    )
+    assert res.verdict == "genuine"
+    assert res.authenticity_score >= 0.65
+
+
+def test_auto_mode_cross_channel_corroboration_convicts_synthetic_cutout() -> None:
+    # Synthetic CGI / AI-inpainted cutout where 1 AIGC detector + 1 tamper localizer
+    # both fire strongly: cross-channel corroboration convicts decisively (`manipulated`)
+    # instead of falling back to contradictory `inconclusive`!
+    inputs = [
+        _tool("spec_clip", 0.96),
+        _tool("univfd", 0.25),
+        _tool("npr", 0.02),
+        _tool("trufor", 0.92),
+        _tool("fasnet", 0.88),
+    ]
+    res = fuse(
+        inputs,
+        planned=["spec_clip", "univfd", "npr", "trufor", "fasnet"],
+        analysis_mode="auto",
+        decision_policy="enterprise_balanced",
+    )
+    assert res.verdict == "manipulated"
+    triage = (res.quality_profile or {}).get("enterprise_triage") or {}
+    assert triage.get("enterprise_action") == "auto_reject"
+
+
+def test_stereo_audio_resampling_does_not_crash() -> None:
+    from services.media.audio_extractor import _process
+
+    stereo_44k = np.random.default_rng(42).normal(0, 0.1, size=(44100, 2)).astype(np.float32)
+    mono_16k, sr = _process(stereo_44k, 44100, 16000, mono=True, offset=0.0, duration=None)
+    assert sr == 16000
+    assert mono_16k.ndim == 1
+    assert abs(mono_16k.shape[0] - 16000) <= 2
+
+    stereo_16k, sr2 = _process(stereo_44k, 44100, 16000, mono=False, offset=0.0, duration=None)
+    assert sr2 == 16000
+    assert stereo_16k.shape == (mono_16k.shape[0], 2)

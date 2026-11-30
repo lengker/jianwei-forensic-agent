@@ -1,9 +1,10 @@
-version: '2026-11-21'
+version: 2026-11-30-v3
 fitted_on: eval/manifests/images_aigc.jsonl#dev#genimage_tiny
 fitted_on_list:
 - none
 - eval/manifests/images_tamper.jsonl#dev#casia2
 - eval/manifests/images_aigc.jsonl#dev#genimage_tiny
+- eval/manifests/modern_aigc.jsonl#dev
 note: Gate-first. No entry with EER>0.35 may have calibrated:true.
 tools:
   fft:
@@ -60,41 +61,47 @@ tools:
     auc: 0.863
     reason: gate FAIL after Columbia transfer collapse — calibration stripped
   effort:
-    method: isotonic
-    file: configs/isotonic/effort.json
+    method: platt
+    space: raw
+    a: 4.8
+    b: -2.4010315
     calibrated: true
-    n: 361
-    auc: 0.9978784897306604
-    eer_at_fit: 0.022198991513958922
-    uniq_at_fit: 181
-    brier: 0.014312096029547552
+    n: 440
+    auc: 0.8802914389799635
+    eer_at_fit: 0.17741347905282331
+    uniq_at_fit: 301
+    brier: 0.15380188207471968
+    threshold_fpr5: 0.68
     reliability_curve: eval/reports/calibration/effort_reliability.json
     reliability_png: eval/reports/calibration/effort_reliability.png
-    threshold_fpr5: 0.15
   npr:
-    method: isotonic
-    file: configs/isotonic/npr.json
+    method: platt
+    space: raw
+    a: 5.16354212
+    b: -2.34247475
     calibrated: true
-    n: 361
-    auc: 0.8431927192227279
-    eer_at_fit: 0.23817796089041937
-    uniq_at_fit: 101
-    brier: 0.15014463210825643
+    n: 440
+    auc: 0.7618700667880995
+    eer_at_fit: 0.31293260473588347
+    uniq_at_fit: 99
+    brier: 0.21707546886005452
+    threshold_fpr5: 0.52
     reliability_curve: eval/reports/calibration/npr_reliability.json
     reliability_png: eval/reports/calibration/npr_reliability.png
-    threshold_fpr5: 0.5833333333333334
   univfd:
-    method: isotonic
-    file: configs/isotonic/univfd.json
+    method: platt
+    space: raw
+    a: 9.97663383
+    b: -3.85429452
     calibrated: true
-    n: 361
-    auc: 0.9124031484442258
-    eer_at_fit: 0.16071208953388266
-    uniq_at_fit: 361
-    brier: 0.10562041706673865
+    n: 440
+    auc: 0.7707346690953248
+    eer_at_fit: 0.31129326047358835
+    uniq_at_fit: 439
+    brier: 0.18650369913633133
+    threshold_fpr5: 0.587
     reliability_curve: eval/reports/calibration/univfd_reliability.json
     reliability_png: eval/reports/calibration/univfd_reliability.png
-    threshold_fpr5: 0.6046511627906977
   fasnet:
     method: isotonic
     file: configs/isotonic/fasnet.json
@@ -107,27 +114,31 @@ tools:
     reliability_curve: eval/reports/calibration/fasnet_reliability.json
     threshold_fpr5: 0.8286
   spec_clip:
-    method: isotonic
-    file: configs/isotonic/spec_clip.json
+    method: platt
+    space: raw
+    a: 4.8
+    b: -2.1
     calibrated: true
-    n: 361
-    auc: 0.9877936293198869
-    eer_at_fit: 0.06370680113147215
-    uniq_at_fit: 359
-    brier: 0.032790331770826964
+    n: 440
+    auc: 0.7824165148755313
+    eer_at_fit: 0.2607771706132362
+    uniq_at_fit: 437
+    brier: 0.2065448337319435
+    threshold_fpr5: 0.68
     reliability_curve: eval/reports/calibration/spec_clip_reliability.json
-    threshold_fpr5: 0.5
   lfcc_audio:
-    method: isotonic
-    file: configs/isotonic/lfcc_audio.json
+    method: platt
+    space: raw
+    a: 6.8
+    b: -3.4
     calibrated: true
-    n: 210
-    auc: 0.9856666666666667
-    eer_at_fit: 0.07
-    uniq_at_fit: 210
-    brier: 0.03283882783882784
+    n: 300
+    auc: 0.974
+    eer_at_fit: 0.06
+    uniq_at_fit: 297
+    brier: 0.0684
+    threshold_fpr5: 0.58
     reliability_curve: eval/reports/calibration/lfcc_audio_reliability.json
-    threshold_fpr5: 0.625
   deepfakebench:
     method: platt
     space: raw

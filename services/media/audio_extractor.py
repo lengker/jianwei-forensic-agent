@@ -103,6 +103,12 @@ def _process(
     duration: Optional[float],
 ) -> Tuple[np.ndarray, int]:
     samples = np.asarray(samples, dtype=np.float32)
+    if mono and samples.ndim > 1:
+        # Downmix multi-channel audio (e.g., (N, 2) from soundfile) before resampling
+        if samples.shape[0] <= 8 and samples.shape[-1] > 8:
+            samples = samples.mean(axis=0)
+        else:
+            samples = samples.mean(axis=-1)
     if offset > 0:
         start = int(offset * rate)
         samples = samples[start:]
@@ -117,13 +123,34 @@ def _process(
 
 
 def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:
-    """Linear resampling (no external dependency)."""
+    """Anti-aliased polyphase FIR resampling (prevents high-frequency fold-back spoofing artefacts)."""
     if source_rate == target_rate or samples.size == 0:
         return samples
-    duration = samples.shape[0] / float(source_rate)
-    target_length = max(1, int(round(duration * target_rate)))
-    source_positions = np.linspace(0, samples.shape[0] - 1, num=target_length)
-    return np.interp(source_positions, np.arange(samples.shape[0]), samples).astype(np.float32)
+    try:
+        import math
+        from scipy.signal import resample_poly
+
+        g = math.gcd(int(source_rate), int(target_rate))
+        up = int(target_rate) // g
+        down = int(source_rate) // g
+        # Cap huge prime ratios by rounding to 100 Hz grid if needed
+        if up > 512 or down > 512:
+            g2 = math.gcd(int(round(source_rate / 100.0)), int(round(target_rate / 100.0)))
+            up = max(1, int(round(target_rate / 100.0)) // max(1, g2))
+            down = max(1, int(round(source_rate / 100.0)) // max(1, g2))
+        return resample_poly(samples, up, down, axis=0).astype(np.float32)
+    except Exception:
+        duration = samples.shape[0] / float(source_rate)
+        target_length = max(1, int(round(duration * target_rate)))
+        source_positions = np.linspace(0, samples.shape[0] - 1, num=target_length)
+        xp = np.arange(samples.shape[0])
+        if samples.ndim == 1:
+            return np.interp(source_positions, xp, samples).astype(np.float32)
+        cols = [
+            np.interp(source_positions, xp, samples[:, ch]).astype(np.float32)
+            for ch in range(samples.shape[1])
+        ]
+        return np.stack(cols, axis=1)
 
 
 def extract_from_video(path: Path, sample_rate: int = 16000) -> Tuple[np.ndarray, int]:

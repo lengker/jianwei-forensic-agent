@@ -5,9 +5,9 @@ tool_thresholds:
   fft: 0.5
   wavelet: 0.5
   noise: 0.5
-  effort: 0.15
-  npr: 0.583
-  univfd: 0.605
+  effort: 0.54
+  npr: 0.52
+  univfd: 0.56
   deepfakebench: 0.6384
   optical_flow: 0.6
   temporal_consistency: 0.6
@@ -18,8 +18,8 @@ tool_thresholds:
   compression: 0.6
   catnet: 0.5
   fasnet: 0.8286
-  spec_clip: 0.68
-  lfcc_audio: 0.625
+  spec_clip: 0.55
+  lfcc_audio: 0.58
   video_temporal: 0.6789
 conditioning:
   tools:
@@ -97,42 +97,42 @@ decision_policy_presets:
     label: 企业风控均衡模式（推荐）
     description: 常见 Q60+ 轻中度压缩下双模型强一致正常直接放行，大幅降低人工复核量
     image_band:
+    - 0.41
+    - 0.51
+    aigc_band:
+    - 0.38
+    - 0.5
+    video_band:
     - 0.38
     - 0.52
-    aigc_band:
-    - 0.28
-    - 0.48
-    video_band:
-    - 0.34
-    - 0.55
     audio_band:
-    - 0.38
-    - 0.55
-    min_tpr_for_genuine: 0.45
+    - 0.4
+    - 0.52
+    min_tpr_for_genuine: 0.35
     allow_reencoded_high_conf_genuine: true
-    reencoded_genuine_min_quality: 48.0
-    reencoded_genuine_min_auth: 0.76
-    reencoded_genuine_min_agreement: 0.75
+    reencoded_genuine_min_quality: 42.0
+    reencoded_genuine_min_auth: 0.62
+    reencoded_genuine_min_agreement: 0.35
   enterprise_auto:
     label: 高吞吐全自动模式
     description: 极窄复核带，95%+ 流量全自动放行/拦截，仅极少数五五开样本进复核
     image_band:
-    - 0.44
+    - 0.46
     - 0.5
     aigc_band:
-    - 0.38
-    - 0.46
+    - 0.44
+    - 0.49
     video_band:
-    - 0.42
-    - 0.5
-    audio_band:
     - 0.44
     - 0.5
-    min_tpr_for_genuine: 0.25
+    audio_band:
+    - 0.45
+    - 0.5
+    min_tpr_for_genuine: 0.2
     allow_reencoded_high_conf_genuine: true
-    reencoded_genuine_min_quality: 40.0
-    reencoded_genuine_min_auth: 0.68
-    reencoded_genuine_min_agreement: 0.65
+    reencoded_genuine_min_quality: 35.0
+    reencoded_genuine_min_auth: 0.55
+    reencoded_genuine_min_agreement: 0.45
 sensitivity:
   min_tpr_for_genuine: 0.6
   unknown_quality_tpr: 0.111
