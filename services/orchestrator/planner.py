@@ -31,6 +31,7 @@ TOOL_MODALITIES: Dict[str, set] = {
     "univfd": {"image", "video"},
     "npr": {"image", "video"},
     "deepfakebench": {"video", "av"},
+    "video_temporal": {"video", "av"},
     "optical_flow": {"video", "av"},
     "temporal_consistency": {"video", "av"},
     "rppg": {"video", "av"},
@@ -96,7 +97,27 @@ def plan_for(
 
     modality = media.modality
     mode = (analysis_mode or media.extra.get("analysis_mode") or "forensics").strip().lower()
-    if mode not in ("forensics", "aigc"):
+    if mode not in ("forensics", "aigc", "auto"):
+        mode = "forensics"
+
+    if mode == "auto":
+        if modality == Modality.IMAGE:
+            # Stage-1 low-memory cascade starter: fast conditioning + TruFor + SpecCLIP.
+            # SpecCLIP loads FP16 CLIP (~850MB VRAM) shared zero-copy with UnivFD, avoiding
+            # loading two 1.7GB CLIP copies upfront on <=16GB RAM laptops.
+            required = ["trufor", "spec_clip"]
+            optional = ["compression"]
+            def _enabled(op: str) -> bool:
+                return bool(settings.model(op).enabled)
+            required = [op for op in required if _enabled(op)]
+            optional = [op for op in optional if _enabled(op)]
+            return AnalysisPlan(
+                modality=modality,
+                required=required,
+                optional=optional,
+                reason=f"mode=auto(cascade); modality={modality.value}",
+            )
+        # Video / Audio / AV map directly to their multimodal forensics pipeline
         mode = "forensics"
 
     if mode == "aigc":

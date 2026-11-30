@@ -58,9 +58,24 @@ class ForensicModelAdapter(ABC):
         self._model: Any = None
         self._loaded_backend: Optional[str] = None
         self._last_result: Optional[ToolResult] = None
+        self._last_used_at: float = 0.0
         #: Set when the native path was expected but this call used the
         #: heuristic implementation; used to down-rate the reported reliability.
         self._fell_back_this_call: bool = False
+
+    def touch(self) -> None:
+        self._last_used_at = time.monotonic()
+
+    def unload_model(self) -> bool:
+        """Release native weights from RAM/VRAM so smaller hosts never OOM."""
+        had_model = self._model is not None or self._loaded_backend == "native"
+        self._model = None
+        self._loaded_backend = None
+        if self.spec is not None:
+            self.backend = str(getattr(self.spec, "backend", self.default_backend) or self.default_backend)
+        else:
+            self.backend = self.default_backend
+        return had_model
 
     # ------------------------------------------------------------------ #
     # helpers
@@ -97,6 +112,7 @@ class ForensicModelAdapter(ABC):
                     self._model = self._load_native()
                 self.backend = "native"
                 self._loaded_backend = "native"
+                self.touch()
                 return True
             except Exception as exc:
                 logger.warning(
@@ -139,10 +155,33 @@ class ForensicModelAdapter(ABC):
         """Pre-load the model so the first real request is fast."""
         self.load_model()
 
+    def unload_model(self, release_shared_clip: bool = True) -> bool:
+        """Release native network weights from RAM/VRAM for bounded-memory operation."""
+        with _LOAD_LOCK:
+            was_loaded = self._model is not None or self._loaded_backend == "native"
+            self._model = None
+            if self._loaded_backend == "native":
+                self._loaded_backend = None
+            try:
+                from services.orchestrator import executor
+
+                executor._LOADED.discard(self.name)
+            except Exception:
+                pass
+            if release_shared_clip and self.name in ("spec_clip", "univfd"):
+                try:
+                    from services.image_forensics import spec_clip_adapter
+
+                    spec_clip_adapter.release_shared_clip()
+                except Exception:
+                    pass
+            return was_loaded
+
     def run(self, payload: Dict[str, Any]) -> ToolResult:
         """Execute the operator and return the normalised result."""
         if self._loaded_backend is None:
             self.load_model()
+        self.touch()
         self._fell_back_this_call = False
 
         started = time.perf_counter()
@@ -182,6 +221,7 @@ class ForensicModelAdapter(ABC):
             result.warnings.append("原生权重不可用，本次为启发式降级结果（可信度已下调）")
 
         self._last_result = result
+        self._last_used_at = time.time()
         return result
 
     def predict(self, payload: Dict[str, Any]) -> Dict[str, Any]:

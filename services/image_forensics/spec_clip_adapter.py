@@ -38,14 +38,20 @@ def get_shared_clip_vit_l14(device: str = "cpu") -> Any:
         import clip
 
         CLIP_CACHE.mkdir(parents=True, exist_ok=True)
-        model, _ = clip.load("ViT-L/14", device="cpu", download_root=str(CLIP_CACHE))
+        # Load directly onto target device (FP16 on CUDA = ~850 MB instead of 1.7 GB host RAM peak!)
+        model, _ = clip.load("ViT-L/14", device=device, download_root=str(CLIP_CACHE))
         model.eval()
         for p in model.parameters():
             p.requires_grad_(False)
         _SHARED_CLIP_MODEL = model
-    if device != "cpu":
+    elif device != "cpu":
         _SHARED_CLIP_MODEL = _SHARED_CLIP_MODEL.to(device)
     return _SHARED_CLIP_MODEL
+
+
+def release_shared_clip() -> None:
+    global _SHARED_CLIP_MODEL
+    _SHARED_CLIP_MODEL = None
 
 
 def extract_spectral_npr_vector(rgb_batch_01: torch.Tensor) -> torch.Tensor:

@@ -152,3 +152,16 @@ tools:
     brier: 0.029982363315696647
     reliability_curve: eval/reports/calibration/aasist_reliability.json
     threshold_fpr5: 0.6667
+  video_temporal:
+    method: platt
+    space: raw
+    a: 2.4406346984868037
+    b: -1.6781046105147075
+    calibrated: true
+    n: 70
+    auc: 0.8440816326530612
+    eer_at_fit: 0.2571428571428571
+    uniq_at_fit: 70
+    brier: 0.16857930281880842
+    reliability_curve: eval/reports/calibration/video_temporal_reliability.json
+    threshold_fpr5: 0.6789

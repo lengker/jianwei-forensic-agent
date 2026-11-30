@@ -113,7 +113,7 @@ models:
       device: auto
       config: models/deepfakebench/training/config/detector/effort.yaml
       frame_budget: 6
-      min_free_mb: 2600
+      min_free_mb: 900
       multi_crop: true
   spec_clip:
     enabled: true
@@ -126,7 +126,7 @@ models:
       device: auto
       multi_crop: true
       frame_budget: 4
-      min_free_mb: 1600
+      min_free_mb: 750
   npr:
     enabled: true
     weight: 1.35
@@ -139,7 +139,7 @@ models:
       device: auto
       input_size: 256
       frame_budget: 6
-      min_free_mb: 1800
+      min_free_mb: 700
   univfd:
     enabled: true
     weight: 1.4
@@ -151,7 +151,7 @@ models:
     options:
       device: auto
       frame_budget: 6
-      min_free_mb: 2600
+      min_free_mb: 750
   deepfakebench:
     enabled: true
     weight: 1.45
@@ -164,6 +164,16 @@ models:
       frame_sample_fps: 2.0
       max_frames: 300
       resolution: 256
+  video_temporal:
+    enabled: true
+    weight: 0.75
+    backend: native
+    checkpoint: models/video_temporal/weights/video_temporal_best.pt
+    modality: video
+    timeout_sec: 120
+    options:
+      device: auto
+      min_free_mb: 650
   optical_flow:
     enabled: true
     weight: 0.0

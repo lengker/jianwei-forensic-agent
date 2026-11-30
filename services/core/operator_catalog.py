@@ -38,6 +38,7 @@ def register_all() -> None:
     from services.video_forensics.deepfakebench_adapter import DeepfakeBenchAdapter
     from services.video_forensics.optical_flow import OpticalFlowAdapter
     from services.video_forensics.temporal_adapter import TemporalConsistencyAdapter
+    from services.video_forensics.temporal_face_net import VideoTemporalAdapter
 
     register("trufor", TruForAdapter)
     register("fasnet", FASNetAdapter)
@@ -54,6 +55,7 @@ def register_all() -> None:
     register("univfd", UnivFDAdapter)
 
     register("deepfakebench", DeepfakeBenchAdapter)
+    register("video_temporal", VideoTemporalAdapter)
     register("optical_flow", OpticalFlowAdapter)
     register("temporal_consistency", TemporalConsistencyAdapter)
 

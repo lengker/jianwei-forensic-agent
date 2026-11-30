@@ -25,7 +25,7 @@ from apps.api.middleware import (  # noqa: E402
     LocalOnlyWhenUnsecuredMiddleware,
     RequestContextMiddleware,
 )
-from apps.api.routes import analysis, events, health, reports, upload  # noqa: E402
+from apps.api.routes import analysis, enterprise, events, health, reports, upload  # noqa: E402
 from services.core.config import get_settings  # noqa: E402
 from services.core.logging import get_logger, setup_logging  # noqa: E402
 
@@ -105,6 +105,7 @@ app.include_router(upload.router)
 app.include_router(analysis.router)
 app.include_router(reports.router)
 app.include_router(events.router)
+app.include_router(enterprise.router)
 
 # Serve analysis artefacts (masks, heatmaps, plots).
 artifacts_root = settings.artifact_dir

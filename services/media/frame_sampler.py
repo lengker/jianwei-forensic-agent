@@ -37,8 +37,16 @@ class FrameSampler:
     ) -> None:
         settings = get_settings()
         runtime = settings.runtime or {}
+        try:
+            from services.core.memory_manager import get_memory_manager
+
+            limits = get_memory_manager().policy_limits()
+        except Exception:
+            limits = {"video_max_side": 1280, "video_max_frames": 300}
         self.sample_fps = float(sample_fps or runtime.get("frame_sample_fps", 8.0))
-        self.max_frames = int(max_frames or runtime.get("max_frames", 300))
+        cfg_max = int(max_frames or runtime.get("max_frames", 300))
+        self.max_frames = min(cfg_max, int(limits.get("video_max_frames", 300))) if max_frames is None else cfg_max
+        self.max_side = int(limits.get("video_max_side", 1280))
 
     # ------------------------------------------------------------------ #
     def sample(self, path: Path, sample_fps: Optional[float] = None) -> List[Frame]:
@@ -62,7 +70,7 @@ class FrameSampler:
                 if not ok:
                     break
                 if index % step == 0:
-                    rgb = _bgr_to_rgb(frame)
+                    rgb = _bgr_to_rgb(frame, self.max_side)
                     timestamp = (index / source_fps) if source_fps > 0 else float(len(frames))
                     frames.append(Frame(image=rgb, timestamp=round(timestamp, 4), index=index))
                     if len(frames) >= self.max_frames:
@@ -110,9 +118,13 @@ class FrameSampler:
         return frames
 
 
-def _bgr_to_rgb(frame) -> np.ndarray:
+def _bgr_to_rgb(frame, max_side: int = 0) -> np.ndarray:
     import cv2
 
+    if max_side > 0 and max(frame.shape[:2]) > max_side:
+        h, w = frame.shape[:2]
+        scale = max_side / float(max(h, w))
+        frame = cv2.resize(frame, (max(1, int(round(w * scale))), max(1, int(round(h * scale)))), interpolation=cv2.INTER_AREA)
     return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
 

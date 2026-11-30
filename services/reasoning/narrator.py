@@ -46,6 +46,7 @@ TOOL_LABEL_CN: Dict[str, str] = {
     "npr": "生成伪影残差检测",
     "univfd": "通用伪造判别",
     "deepfakebench": "视频伪造检测",
+    "video_temporal": "视频时序伪影检测",
     "optical_flow": "光流一致性",
     "temporal_consistency": "时序一致性",
     "rppg": "生理信号（rPPG）",

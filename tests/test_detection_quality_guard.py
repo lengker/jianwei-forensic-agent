@@ -25,6 +25,23 @@ def test_single_aigc_outlier_requires_review():
     assert result.verdict=='inconclusive'
     assert '相互印证' in result.inconclusive_reason
 
+
+def test_ambiguous_aigc_job_does_not_schedule_edit_detectors(monkeypatch):
+    from services.orchestrator import forensic_agent
+    from services.orchestrator.planner import AnalysisPlan
+
+    agent = SimpleNamespace(media=SimpleNamespace(extra={"analysis_mode": "aigc"}))
+    plan = AnalysisPlan(Modality.IMAGE, ["effort", "spec_clip"], [])
+    results = [tool("effort", 0.25), tool("spec_clip", 0.75)]
+    assert forensic_agent.policy.should_run_secondary(results)
+    assert "mvssnet" in forensic_agent.secondary_plan(plan, [0.25, 0.75])
+
+    def unexpected_run(*args, **kwargs):
+        pytest.fail("The AIGC job scheduled secondary edit detectors")
+
+    monkeypatch.setattr(forensic_agent, "run_operators", unexpected_run)
+    assert forensic_agent.ForensicAgent._secondary_validation(agent, plan, {}, results) is results
+
 def test_heuristic_surrogates_cannot_claim_native_validation():
     result=fuse([tool('effort',1,'heuristic'),tool('npr',1,'heuristic')],analysis_mode='aigc')
     assert result.verdict=='inconclusive'

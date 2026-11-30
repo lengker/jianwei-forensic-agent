@@ -33,9 +33,10 @@ class _UnivFDNet(nn.Module):
         self.fc = nn.Linear(768, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        feat = self.model.encode_image(x)
-        feat = feat / feat.norm(dim=-1, keepdim=True)
-        return self.fc(feat.float())
+        vis_dtype = self.model.visual.conv1.weight.dtype
+        feat = self.model.encode_image(x.to(dtype=vis_dtype)).float()
+        feat = feat / feat.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        return self.fc(feat)
 
 
 class UnivFDAdapter(ForensicModelAdapter):
@@ -55,25 +56,27 @@ class UnivFDAdapter(ForensicModelAdapter):
         checkpoint = self._checkpoint_path()
         if not checkpoint.exists():
             raise RuntimeError(f"UnivFD weights missing: {checkpoint}")
-        import clip
+        from services.image_forensics.spec_clip_adapter import get_shared_clip_vit_l14
 
-        CLIP_CACHE.mkdir(parents=True, exist_ok=True)
-        clip_model, _ = clip.load("ViT-L/14", device="cpu", download_root=str(CLIP_CACHE))
+        clip_model = get_shared_clip_vit_l14(device=self.device)
         model = _UnivFDNet(clip_model)
-        state = torch.load(str(checkpoint), map_location="cpu")
+        state = torch.load(str(checkpoint), map_location="cpu", weights_only=False)
         if isinstance(state, dict) and "state_dict" in state:
             state = state["state_dict"]
-        state = {k.replace("module.", ""): v for k, v in state.items()}
-        missing, unexpected = model.load_state_dict(state, strict=False)
+        fc_state = {k.replace("module.", ""): v for k, v in state.items() if k.replace("module.", "").startswith("fc.")}
+        missing, unexpected = model.load_state_dict(
+            fc_state if fc_state else {k.replace("module.", ""): v for k, v in state.items()},
+            strict=False,
+        )
         logger.info(
-            "UnivFD: loaded %s missing=%d unexpected=%d",
+            "UnivFD: loaded %s (shared CLIP) missing=%d unexpected=%d",
             checkpoint,
             len(missing),
             len(unexpected),
         )
         model.eval()
         if self.device != "cpu":
-            model = model.to(self.device)
+            model.fc = model.fc.to(self.device)
         return model
 
     def predict(self, payload: Dict[str, Any]) -> Dict[str, Any]:

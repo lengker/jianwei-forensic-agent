@@ -297,6 +297,20 @@ tools:
     evaluated_on: eval/manifests/audio_spoof.jsonl#dev#asvspoof2019_la
     decided_at: '2026-11-21'
     reason: Audio spoof dev AUC 0.986 / EER 0.070
+  video_temporal:
+    pass: true
+    weight: 0.75
+    eer: 0.2571
+    auc: 0.8441
+    n: 70
+    uniq: 70
+    uniq_ratio: 1.0
+    validated: true
+    provenance: self-trained:celeb_df_v2_train_disjoint
+    evaluated_on: eval/manifests/video_deepfake.jsonl#dev#celeb_df_v2
+    decided_at: '2026-11-30'
+    reason: Celeb-DF-v2 dev AUC 0.844 / EER 0.257 — temporal-spectral face sequence
+      vote
 modalities:
   image:
     validated: true

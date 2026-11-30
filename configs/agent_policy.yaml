@@ -8,14 +8,14 @@ plan:
     required: [trufor, fasnet, mvssnet]
     optional: [compression, fft, wavelet, noise]
   video:
-    required: [deepfakebench, face_tracking]
-    optional: [rppg, pyvhr, fasnet, optical_flow, temporal_consistency, trufor]
+    required: [deepfakebench, video_temporal, face_tracking]
+    optional: [rppg, fasnet, optical_flow, temporal_consistency, trufor]
   audio:
     required: [aasist, lfcc_audio]
     optional: [spectrogram]
   av:
-    required: [aasist, lfcc_audio, deepfakebench]
-    optional: [rppg, pyvhr, optical_flow, temporal_consistency, spectrogram]
+    required: [aasist, lfcc_audio, deepfakebench, video_temporal]
+    optional: [rppg, optical_flow, temporal_consistency, spectrogram]
 
   # AIGC generation detection — whole-image generative-model detection.
   # Kept separate from tampering forensics so the UI can choose a mission.

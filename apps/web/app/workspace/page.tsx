@@ -19,29 +19,44 @@ import {
   artifactUrl,
   fetchAnalysis,
   getHealth,
+  getSystemResources,
   reportUrl,
+  setResourceProfile,
+  unloadIdleModels,
+  uploadBatch,
   uploadFile,
 } from "@/lib/api";
 import {
   plainLanguage,
   MODALITY_LABELS,
   VERDICT_LABELS,
+  reviewGuidance,
   statusLabel,
   suspicionText,
   toolLabel,
   verdictTone,
 } from "@/lib/toolLabels";
 import { openEventStream } from "@/lib/websocket";
-import type { AgentEvent, ForensicResult, HealthResponse } from "@/lib/types";
+import type {
+  AgentEvent,
+  AnalysisMode,
+  DecisionPolicy,
+  ForensicResult,
+  HealthResponse,
+  ResourceProfile,
+  SystemResourcesSnapshot,
+} from "@/lib/types";
 
 const IMAGE_TOOLS = [
   "trufor",
+  "fasnet",
   "mvssnet",
   "psccnet",
   "fft",
   "wavelet",
   "noise",
   "effort",
+  "spec_clip",
 ];
 
 type WorkspaceTab = "overview" | "operators" | "evidence";
@@ -70,6 +85,9 @@ export default function HomePage() {
   const closeStreamRef = useRef<(() => void) | null>(null);
   const [needsKey, setNeedsKey] = useState(false);
   const [section, setSection] = useState("intake");
+  const [sysRes, setSysRes] = useState<SystemResourcesSnapshot | null>(null);
+  const [batchId, setBatchId] = useState<string | null>(null);
+  const [batchJobs, setBatchJobs] = useState<Array<{ job_id: string; filename: string; done: boolean; verdict?: string; auth?: number; threat?: string; error?: string }>>([]);
 
   const loadHealth = useCallback(() => {
     getHealth()
@@ -81,6 +99,9 @@ export default function HomePage() {
         setHealth(null);
         if (String(err?.message || "").startsWith("401")) setNeedsKey(true);
       });
+    getSystemResources()
+      .then((res) => setSysRes(res))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -144,7 +165,7 @@ export default function HomePage() {
   }, []);
 
   const handleAnalyze = useCallback(
-    async (file: File, mode: "forensics" | "aigc" = "forensics") => {
+    async (file: File, mode: AnalysisMode = "auto", policy: DecisionPolicy = "enterprise_balanced") => {
       setError(null);
       setBusy(true);
       setProgress(0.02);
@@ -158,9 +179,10 @@ export default function HomePage() {
       });
 
       try {
-        const upload = await uploadFile(file, mode);
+        const upload = await uploadFile(file, mode, policy);
         connectStream(upload.job_id);
         await pollResult(upload.job_id);
+        getSystemResources().then(setSysRes).catch(() => {});
       } catch (err: any) {
         setBusy(false);
         const message = err?.message || "上传失败";
@@ -173,6 +195,53 @@ export default function HomePage() {
       }
     },
     [connectStream, pollResult],
+  );
+
+  const handleAnalyzeBatch = useCallback(
+    async (files: File[], mode: AnalysisMode = "auto", policy: DecisionPolicy = "enterprise_balanced") => {
+      setError(null);
+      setBusy(true);
+      try {
+        const res = await uploadBatch(files, mode, policy);
+        setBatchId(res.batch_id || null);
+        const items = res.accepted.map((a) => ({ job_id: a.job_id, filename: a.filename, done: false }));
+        setBatchJobs(items);
+        for (const item of items) {
+          let attempts = 0;
+          while (attempts < 400) {
+            attempts += 1;
+            const out = await fetchAnalysis(item.job_id);
+            if (out.done) {
+              const triage = out.result.fusion?.quality_profile?.enterprise_triage;
+              setBatchJobs((prev) =>
+                prev.map((x) =>
+                  x.job_id === item.job_id
+                    ? {
+                        ...x,
+                        done: true,
+                        verdict: out.result.fusion?.verdict,
+                        auth: out.result.fusion?.authenticity_score,
+                        threat: triage?.threat_label || undefined,
+                      }
+                    : x,
+                ),
+              );
+              if (items[0]?.job_id === item.job_id) {
+                setResult(out.result);
+              }
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 700));
+          }
+        }
+        setBusy(false);
+        getSystemResources().then(setSysRes).catch(() => {});
+      } catch (err: any) {
+        setBusy(false);
+        setError(err?.message || "批量送检失败");
+      }
+    },
+    [],
   );
 
   const toolByName = useMemo(() => {
@@ -236,16 +305,15 @@ export default function HomePage() {
   const isGeneration =
     result?.media?.extra?.analysis_mode === "aigc" ||
     !!result?.tool_results.some((t) => t.tool === "effort");
+  const review = result ? reviewGuidance(result) : null;
   const verdictLabel =
-    verdict === "inconclusive"
-      ? "暂时无法确定，需要复核"
-      : isGeneration
+    review?.title ?? (isGeneration
         ? verdict === "manipulated"
           ? "发现 AI 生成迹象"
           : "未发现明确的 AI 生成迹象"
         : verdict === "manipulated"
           ? "发现修改痕迹"
-          : "未发现明确的修改痕迹";
+          : "未发现明确的修改痕迹");
   const failedTools = (result?.tool_results || []).filter(
     (t) => t.status !== "ok",
   ).length;
@@ -335,6 +403,38 @@ export default function HomePage() {
             <b>/</b>数字取证
           </div>
           <div className="header-meta">
+            {sysRes && (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--ink-2)", background: "var(--panel-2)", border: "1px solid var(--rule-soft)", borderRadius: 999, padding: "4px 10px" }}>
+                <span style={{ fontFamily: "var(--mono)" }}>
+                  RAM 余 {(sysRes.host_memory.available_mb / 1024).toFixed(1)}G
+                  {sysRes.gpu_memory.available ? ` · VRAM 余 ${(sysRes.gpu_memory.free_mb / 1024).toFixed(1)}G` : ""}
+                </span>
+                <select
+                  aria-label="资源档位"
+                  value={sysRes.configured_profile}
+                  onChange={(e) => {
+                    const prof = e.target.value as ResourceProfile;
+                    void setResourceProfile(prof).then((r) => setSysRes(r.snapshot)).catch(() => {});
+                  }}
+                  style={{ background: "transparent", border: "none", color: "var(--teal)", fontWeight: 600, fontSize: 11, cursor: "pointer" }}
+                >
+                  <option value="auto">智能自适应({sysRes.effective_profile})</option>
+                  <option value="low_memory">低内存流式(≤16G)</option>
+                  <option value="balanced">均衡模式</option>
+                  <option value="enterprise">企业高并发</option>
+                </select>
+                {sysRes.resident_models.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void unloadIdleModels().then((r) => setSysRes(r.snapshot)).catch(() => {})}
+                    title={`当前常驻 ${sysRes.resident_models.join(", ")}，点击立即释放`}
+                    style={{ border: "none", background: "var(--teal-soft)", color: "var(--teal)", borderRadius: 999, padding: "2px 7px", fontSize: 10.5, cursor: "pointer" }}
+                  >
+                    释放({sysRes.resident_models.length})
+                  </button>
+                )}
+              </div>
+            )}
             <a href="#guide" className="wb-help">
               <Icon name="info" size={16} />
               使用指引
@@ -725,9 +825,63 @@ export default function HomePage() {
               </div>
             )}
 
+          {batchJobs.length > 0 && (() => {
+            const doneList = batchJobs.filter((b) => b.done);
+            const passCnt = doneList.filter((b) => b.verdict === "genuine").length;
+            const rejectCnt = doneList.filter((b) => b.verdict === "manipulated").length;
+            const reviewCnt = doneList.filter((b) => b.verdict !== "genuine" && b.verdict !== "manipulated").length;
+            const autoRate = doneList.length > 0 ? Math.round(((passCnt + rejectCnt) / doneList.length) * 100) : 0;
+            return (
+              <div className="sheet" style={{ marginTop: 14, marginBottom: 14, padding: "14px 18px" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 13 }}>企业批量智能分流看板（{doneList.length}/{batchJobs.length}）</strong>
+                    <span className="tag" style={{ color: "var(--moss)" }}>自动放行 {passCnt}</span>
+                    <span className="tag" style={{ color: "var(--coral)" }}>自动拦截 {rejectCnt}</span>
+                    <span className="tag" style={{ color: "var(--amber)" }}>人工复核 {reviewCnt}</span>
+                    {doneList.length > 0 && (
+                      <span className="tag" style={{ color: "var(--teal)" }}>全自动处置率 {autoRate}%</span>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {batchId && doneList.length > 0 && (
+                      <a
+                        href={`/api/enterprise/batch/${batchId}/export.csv`}
+                        className="btn btn-ghost"
+                        style={{ padding: "3px 10px", fontSize: 11.5, textDecoration: "none" }}
+                      >
+                        导出 CSV 审计表
+                      </a>
+                    )}
+                    <button type="button" className="btn btn-ghost" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => { setBatchJobs([]); setBatchId(null); }}>收起</button>
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 8 }}>
+                  {batchJobs.map((bj) => (
+                    <button
+                      key={bj.job_id}
+                      type="button"
+                      className="btn btn-ghost"
+                      title={bj.threat || bj.filename}
+                      style={{ justifyContent: "space-between", textAlign: "left", padding: "8px 10px", fontSize: 12 }}
+                      onClick={() => {
+                        if (bj.done) void fetchAnalysis(bj.job_id).then((o) => { if (o.done) setResult(o.result); });
+                      }}
+                    >
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 145 }}>{bj.filename}</span>
+                      <span style={{ fontFamily: "var(--mono)", fontSize: 11, fontWeight: 600, color: bj.verdict === "manipulated" ? "var(--coral)" : bj.verdict === "genuine" ? "var(--moss)" : "var(--amber)" }}>
+                        {bj.done ? (bj.verdict === "genuine" ? "自动放行" : bj.verdict === "manipulated" ? "自动拦截" : "转复核") : "排队检测中…"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* ------------------------------ 上传受检面板 */}
           <div id="intake" className="wb-intake-layout">
-            <UploadPanel onAnalyze={handleAnalyze} busy={busy} error={error} />
+            <UploadPanel onAnalyze={handleAnalyze} onAnalyzeBatch={handleAnalyzeBatch} busy={busy} error={error} />
             <aside className="wb-context">
               <section className="wb-brief" id="guide">
                 <div className="wb-brief-heading">
@@ -884,18 +1038,13 @@ export default function HomePage() {
                         : "本次检查内容是否被局部修改或伪造，不等于判断是否由 AI 生成。"}
                     </p>
                     <p>
-                      {verdict === "inconclusive"
-                        ? plainLanguage(
-                            result.fusion.inconclusive_reason ||
-                              "现有证据不充分，无法作出可靠判断。",
-                          )
-                        : "这是自动检测发现的线索，不是文件真实性证明。请结合原始文件与来源复核。"}
+                      {review?.explanation ?? "请结合原始文件与来源，核实本次自动检测的发现。"}
                     </p>
                     <strong>建议下一步</strong>
                     <p>
-                      {verdict === "manipulated"
+                      {review?.next ?? (verdict === "manipulated"
                         ? "查看下方检查明细和可疑区域，确认是否由正常编辑、压缩或内容特征造成。"
-                        : "优先提供未经聊天软件转发、截图或压缩的原文件；如检查目的不同，请切换上方检测类型。"}
+                        : "优先使用原始文件，并结合文件来源核对结果。")}
                     </p>
                   </div>
                   <details className="wb-score-details">
@@ -981,8 +1130,7 @@ export default function HomePage() {
                           <div className="coverage-note">
                             <span>证据完整覆盖度 {pct(coverage)}</span>
                             <span>
-                              覆盖率大于 50%
-                              且达到多模态交叉检验时方输出置信风险等级
+                              {result.fusion.n_usable}/{result.fusion.n_planned} 项计划内检查提供了可用证据
                             </span>
                           </div>
                         </div>
@@ -1656,9 +1804,7 @@ export default function HomePage() {
                               : "var(--moss)",
                         }}
                       >
-                        {result.fusion.verdict === "inconclusive"
-                          ? "需人工复核"
-                          : "仍需结合原件复核"}
+                        {review?.action ?? "结合原件和来源核实"}
                       </span>
                     </div>
                   </div>

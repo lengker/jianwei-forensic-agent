@@ -138,14 +138,19 @@ class ForensicAgent:
             payload = self._prepare_payload()
             plan = self._plan(payload)
             results = self._execute_primary(plan, payload)
+            results = self._cascade_expand(plan, payload, results)
             results = self._secondary_validation(plan, payload, results)
             # Thread completion order must not affect fusion (D2).
             from services.core.determinism import sort_tool_results
 
             results = sort_tool_results(results)
             ensemble_info = self._build_ensemble_mask(results, payload)
-            fusion = fuse(results, planned=self._attempted,
-                          analysis_mode=str(self.media.extra.get("analysis_mode") or "forensics"))
+            fusion = fuse(
+                results,
+                planned=self._attempted,
+                analysis_mode=str(self.media.extra.get("analysis_mode") or "forensics"),
+                decision_policy=self.media.extra.get("decision_policy"),
+            )
             conflicts = self._analyze_conflicts(results)
             self._build_timeline(results)
             self._summarize(fusion, conflicts, results)
@@ -433,7 +438,11 @@ class ForensicAgent:
         has_face = bool(payload.get("faces"))
         analysis_mode = str(self.media.extra.get("analysis_mode") or "forensics")
         plan = plan_for(self.media, has_face=has_face, analysis_mode=analysis_mode)
-        mission = "AIGC生成检测" if analysis_mode == "aigc" else "篡改取证"
+        mode_label = {
+            "aigc": "AIGC生成检测",
+            "auto": "智能全能联检（级联路由）",
+        }.get(analysis_mode, "篡改取证")
+        mission = mode_label
         labels = [tool_label(op) for op in plan.operators]
         self._emit(
             AgentEventType.PLAN_CREATED,
@@ -601,9 +610,89 @@ class ForensicAgent:
             data=result.to_summary(),
         )
 
+    def _cascade_expand(
+        self, plan: Any, payload: Dict[str, Any], results: List[ToolResult]
+    ) -> List[ToolResult]:
+        """Stage-2 adaptive cascade for ``analysis_mode='auto'`` images.
+
+        Skips redundant heavy networks on clear AIGC / clear splice / clear clean
+        images, while expanding full spatial-frequency + multi-AIGC stacks on
+        ambiguous or re-encoded inputs.
+        """
+        mode = str(self.media.extra.get("analysis_mode") or "forensics").lower()
+        if mode != "auto" or self.media.modality != Modality.IMAGE:
+            return results
+
+        from services.orchestrator.evidence_fusion import effective_fake
+
+        by_tool = {r.tool: r for r in results}
+        comp_m = (by_tool.get("compression").metrics or {}) if by_tool.get("compression") else {}
+        q_est = float(comp_m.get("quality_estimate") or -1.0)
+        trufor_s = effective_fake(by_tool["trufor"]) if "trufor" in by_tool and by_tool["trufor"].status == "ok" else 0.5
+        aigc_primary_tool = "spec_clip" if "spec_clip" in by_tool else "effort"
+        aigc_s = (
+            effective_fake(by_tool[aigc_primary_tool])
+            if aigc_primary_tool in by_tool and by_tool[aigc_primary_tool].status == "ok"
+            else 0.5
+        )
+
+        already = set(by_tool.keys())
+        extra: List[str] = []
+        cascade_reason = ""
+        if aigc_s >= 0.80:
+            # UnivFD shares SpecCLIP's resident CLIP backbone (0 MB extra VRAM) + NPR (~90 MB)
+            extra = [t for t in ("univfd", "npr") if t not in already]
+            cascade_reason = f"首轮 AI 生成嫌疑显著 ({aigc_s:.2f})，零拷贝复用共享骨干追加生成互证，跳过冗余篡改模型"
+        elif trufor_s >= 0.80 and aigc_s < 0.35:
+            cands = ["fasnet", "mvssnet"] if (0 < q_est < 80) else ["mvssnet"]
+            extra = [t for t in cands if t not in already]
+            cascade_reason = f"首轮局部篡改嫌疑显著 ({trufor_s:.2f})，追加局部像素定位互证，跳过冗余 AIGC 大模型"
+        elif (q_est <= 0 or q_est >= 78) and trufor_s < 0.20 and aigc_s < 0.20:
+            # Fast clean pass: FAS-Net + zero-extra-VRAM UnivFD give 2 tamper + 2 AIGC votes!
+            extra = [t for t in ("fasnet", "univfd") if t not in already]
+            cascade_reason = "检材画质良好且首轮双通道均呈强阴性，轻量双通道补证后快速放行"
+        else:
+            cands = ["fasnet", "mvssnet", "univfd", "effort"]
+            if 0 < q_est < 80:
+                cands.append("npr")
+            extra = [t for t in cands if t not in already]
+            cascade_reason = "检材存在压缩退化或首轮信号位于边界带，按需流式激活全栈空频/生成多算子深度联检"
+
+        extra = [t for t in extra if self.settings.model(t).enabled]
+        if not extra:
+            return results
+
+        self._emit(
+            AgentEventType.SECONDARY_VALIDATION,
+            f"级联路由：{cascade_reason}",
+            progress=0.52,
+            payload={"tools": extra, "cascade_reason": cascade_reason},
+        )
+        self._add_evidence(
+            "智能级联分流",
+            cascade_reason + "：" + "、".join(tool_label(t) for t in extra),
+            level=EvidenceLevel.INFO,
+            data={"tools": extra},
+        )
+        context = OperatorContext(
+            job_id=self.job_id,
+            media=self.media,
+            artifact_dir=self.artifact_dir,
+            stem="cascade",
+            extra=payload,
+        )
+        extra_results = run_operators(extra, context, max_workers=2)
+        self._attempted.extend(extra)
+        for result in extra_results:
+            self._record_tool_evidence(result)
+        return list(results) + list(extra_results)
+
     def _secondary_validation(
         self, plan: Any, payload: Dict[str, Any], results: List[ToolResult]
     ) -> List[ToolResult]:
+        # The generation / auto cascade plans already manage their own cross-checks.
+        if self.media.extra.get("analysis_mode") in ("aigc", "auto"):
+            return results
         if not policy.should_run_secondary(results):
             return results
 

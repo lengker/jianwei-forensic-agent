@@ -40,7 +40,7 @@ _HEAVY_LOCK = threading.Lock()
 _LOADED: set = set()
 
 #: Refuse to start a native operator when the host is this close to the edge.
-DEFAULT_MIN_FREE_MB = 1024
+DEFAULT_MIN_FREE_MB = 700
 
 #: Below this, even a heuristic pass is unsafe — reject instead of degrading.
 DEFAULT_HARD_FLOOR_MB = 200
@@ -199,8 +199,19 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
 
     degraded_for_memory = ""
     if wants_native:
-        free = available_mb()
         hard = hard_floor_mb()
+        is_resident = tool in _LOADED or getattr(adapter, "_model", None) is not None
+        if is_resident:
+            _LOADED.add(tool)
+        raw_floor = hard if is_resident else operator_min_free_mb(tool)
+        if not is_resident and callable(getattr(adapter, "unload_model", None)):
+            try:
+                from services.core.memory_manager import get_memory_manager
+
+                get_memory_manager().prepare_for_operator(tool, raw_floor)
+            except Exception as exc:
+                logger.debug("memory_manager prepare skipped: %s", exc)
+        free = available_mb()
         if free is not None and free < hard:
             logger.warning(
                 "operator %s rejected: only %.0f MB free (< hard floor %d MB)",
@@ -217,13 +228,20 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
                     f"可用内存仅 {free:.0f} MB，低于硬下限 {hard} MB，无法安全执行任何算子"
                 ],
             )
-        # A memory floor only guards the *weight load*. Once the model is
-        # resident, re-running it allocates almost nothing — so a busy machine
-        # must not be told its own loaded models are unavailable.
-        is_resident = tool in _LOADED or getattr(adapter, "_model", None) is not None
-        if is_resident:
-            _LOADED.add(tool)
-        floor = hard if is_resident else operator_min_free_mb(tool)
+        floor = raw_floor
+        if not is_resident and free is not None and free < floor:
+            # First try evicting LRU resident native models so low-RAM hosts
+            # stream models cleanly instead of silently downgrading to heuristics.
+            try:
+                from services.core.registry import evict_lru_models
+
+                evicted = evict_lru_models(exclude={tool}, force_one=True)
+                for ev in evicted:
+                    _LOADED.discard(ev)
+                if evicted:
+                    free = available_mb()
+            except Exception:
+                pass
         if free is not None and free < floor:
             # Degrade instead of skipping: heuristics need no weights, so the
             # operator still contributes evidence at reduced trust. Skipping
@@ -274,6 +292,20 @@ def run_operator(tool: str, context: OperatorContext) -> ToolResult:
 
     if result.backend == "native" and result.status == "ok":
         _LOADED.add(tool)
+        if callable(getattr(adapter, "unload_model", None)):
+            try:
+                from services.core.memory_manager import get_memory_manager
+
+                get_memory_manager().after_operator_run(tool)
+            except Exception:
+                pass
+        try:
+            from services.core.registry import enforce_memory_budget
+
+            for ev in enforce_memory_budget(exclude={tool}):
+                _LOADED.discard(ev)
+        except Exception:
+            pass
     if degraded_for_memory:
         result.warnings.append(degraded_for_memory)
 

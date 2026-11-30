@@ -1,4 +1,5 @@
 /** User-facing names for forensic detectors (avoid raw model ids). */
+import type { ForensicResult } from "./types";
 
 export const TOOL_LABELS: Record<string, string> = {
   trufor: "图像篡改定位",
@@ -14,6 +15,7 @@ export const TOOL_LABELS: Record<string, string> = {
   univfd: "通用生成表征检测",
   npr: "生成伪影残差检测",
   deepfakebench: "人脸深度伪造检测",
+  video_temporal: "视频人脸时序抖动检测",
   optical_flow: "画面运动异常分析",
   temporal_consistency: "视频时序一致性检查",
   rppg: "面部脉搏信号检测",
@@ -42,6 +44,7 @@ export const STATUS_LABELS: Record<string, string> = {
   failed: "失败",
   skipped: "已跳过",
   unavailable: "不可用",
+  rejected_memory: "内存不足，未运行",
   timeout: "超时",
   inconclusive: "无法判定",
 };
@@ -109,4 +112,68 @@ export function plainLanguage(value: string): string {
     .replace(/决断/g, "判断")
     .replace(/AIGC/g, "AI 生成")
     .replace(/置信度/g, "可信程度");
+}
+
+export function reviewGuidance(result: ForensicResult) {
+  const { fusion, media, tool_results: tools } = result;
+  if (fusion.verdict !== "inconclusive") return null;
+
+  const reason = fusion.inconclusive_reason || "";
+  const missing = new Set(fusion.missing_tools.map((item) => item.tool));
+  const memoryLimited = tools.filter(
+    (tool) => missing.has(tool.tool) && (
+      tool.status === "rejected_memory" ||
+      tool.warnings.some((warning) => warning.includes("可用内存仅"))
+    ),
+  ).length;
+  const evidence = `本次有 ${fusion.n_usable}/${fusion.n_planned} 项计划内检查提供了可用证据。`;
+  const retry = "关闭暂时不用的应用，腾出系统内存后，用同一个文件重试。";
+  const original = "有原始文件时，请上传原件再检查。";
+
+  if (memoryLimited) {
+    const needsMoreModels = fusion.n_usable === 0 ||
+      fusion.n_usable < (fusion.min_usable_required ?? 0) ||
+      reason.includes("证据覆盖度");
+    return {
+      title: needsMoreModels ? "检查未完成：内存不足" : "需复核：部分模型因内存不足未运行",
+      explanation: `${evidence} 有 ${memoryLimited} 项检查未能运行主模型。${
+        reason.includes("相互印证") ? "已完成的检查中，生成迹象缺少其他方法印证。" : ""
+      }`,
+      next: retry,
+      action: "释放内存后重试",
+    };
+  }
+  if (fusion.n_usable === 0) {
+    return {
+      title: "检查未取得可用结果",
+      explanation: evidence,
+      next: "先查看检查明细里的未完成原因，再按提示重试。",
+      action: "查看检查明细",
+    };
+  }
+  if (reason.includes("相互印证")) {
+    return {
+      title: "需复核：生成迹象尚未获印证",
+      explanation: `${evidence} 支持 AI 生成的检查结果不足以得出明确结论。`,
+      next: `${original} 同时核对文件来源。`,
+      action: "核对原件和来源",
+    };
+  }
+  const jpegQuality = fusion.quality_profile?.quality_estimate;
+  const compressedImage = media?.modality === "image" &&
+    typeof jpegQuality === "number" && jpegQuality > 0 && jpegQuality <= 80;
+  if (reason.includes("阴性不构成排除") || (compressedImage && reason.includes("不确定区间"))) {
+    return {
+      title: "需复核：输入质量限制判断",
+      explanation: `${evidence} ${compressedImage ? `估计 JPEG 编码质量为 Q${Math.round(jpegQuality)}，` : "当前文件的编码条件下，"}检查线索较弱。`,
+      next: "请尽量上传原始文件，避免截图、转发或再次压缩。",
+      action: "换原件再检查",
+    };
+  }
+  return {
+    title: "需复核：可用证据不足以定性",
+    explanation: `${evidence} ${plainLanguage(reason)}`.trim(),
+    next: `${original} 查看检查明细，结合来源核实。`,
+    action: "核对检查明细和来源",
+  };
 }

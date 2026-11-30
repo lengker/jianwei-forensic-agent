@@ -18,8 +18,9 @@ tool_thresholds:
   compression: 0.6
   catnet: 0.5
   fasnet: 0.8286
-  spec_clip: 0.5
+  spec_clip: 0.68
   lfcc_audio: 0.625
+  video_temporal: 0.6789
 conditioning:
   tools:
   - compression
@@ -74,6 +75,64 @@ decision_band:
   default:
   - 0.4
   - 0.6
+decision_policy_presets:
+  forensic_strict:
+    label: 司法严苛模式（默认）
+    description: 重压缩禁出真实结论，疑难边界转人工复核，误报率与武断漏判率最低
+    image_band:
+    - 0.31
+    - 0.59
+    aigc_band:
+    - 0.16
+    - 0.5
+    video_band:
+    - 0.26
+    - 0.62
+    audio_band:
+    - 0.35
+    - 0.62
+    min_tpr_for_genuine: 0.6
+    allow_reencoded_high_conf_genuine: false
+  enterprise_balanced:
+    label: 企业风控均衡模式（推荐）
+    description: 常见 Q60+ 轻中度压缩下双模型强一致正常直接放行，大幅降低人工复核量
+    image_band:
+    - 0.38
+    - 0.52
+    aigc_band:
+    - 0.28
+    - 0.48
+    video_band:
+    - 0.34
+    - 0.55
+    audio_band:
+    - 0.38
+    - 0.55
+    min_tpr_for_genuine: 0.45
+    allow_reencoded_high_conf_genuine: true
+    reencoded_genuine_min_quality: 48.0
+    reencoded_genuine_min_auth: 0.76
+    reencoded_genuine_min_agreement: 0.75
+  enterprise_auto:
+    label: 高吞吐全自动模式
+    description: 极窄复核带，95%+ 流量全自动放行/拦截，仅极少数五五开样本进复核
+    image_band:
+    - 0.44
+    - 0.5
+    aigc_band:
+    - 0.38
+    - 0.46
+    video_band:
+    - 0.42
+    - 0.5
+    audio_band:
+    - 0.44
+    - 0.5
+    min_tpr_for_genuine: 0.25
+    allow_reencoded_high_conf_genuine: true
+    reencoded_genuine_min_quality: 40.0
+    reencoded_genuine_min_auth: 0.68
+    reencoded_genuine_min_agreement: 0.65
 sensitivity:
   min_tpr_for_genuine: 0.6
   unknown_quality_tpr: 0.111

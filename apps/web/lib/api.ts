@@ -1,7 +1,11 @@
 import type {
   AgentEvent,
+  AnalysisMode,
+  DecisionPolicy,
   ForensicResult,
   HealthResponse,
+  ResourceProfile,
+  SystemResourcesSnapshot,
   UploadResponse,
 } from './types';
 import { authHeaders } from './auth';
@@ -50,11 +54,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function uploadFile(
   file: File,
-  analysisMode: 'forensics' | 'aigc' = 'forensics',
+  analysisMode: AnalysisMode = 'forensics',
+  decisionPolicy: DecisionPolicy = 'enterprise_balanced',
 ): Promise<UploadResponse> {
   const form = new FormData();
   form.append('file', file);
   form.append('analysis_mode', analysisMode);
+  form.append('decision_policy', decisionPolicy);
   const response = await fetch(`${API_BASE_URL}/upload`, {
     method: 'POST',
     body: form,
@@ -71,6 +77,41 @@ export async function uploadFile(
     throw new Error(`${response.status} ${detail}`);
   }
   return (await response.json()) as UploadResponse;
+}
+
+export async function uploadBatch(
+  files: File[],
+  analysisMode: AnalysisMode = 'auto',
+  decisionPolicy: DecisionPolicy = 'enterprise_balanced',
+): Promise<{ batch_id?: string; accepted: UploadResponse[]; rejected: Array<{ filename: string; error: string }>; total: number }> {
+  const form = new FormData();
+  files.forEach((f) => form.append('files', f));
+  form.append('analysis_mode', analysisMode);
+  form.append('decision_policy', decisionPolicy);
+  const response = await fetch(`${API_BASE_URL}/upload/batch`, {
+    method: 'POST',
+    body: form,
+    headers: authHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error(`${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
+
+export function getSystemResources(): Promise<SystemResourcesSnapshot> {
+  return request<SystemResourcesSnapshot>('/system/resources');
+}
+
+export function setResourceProfile(profile: ResourceProfile): Promise<{ effective_profile: string; snapshot: SystemResourcesSnapshot }> {
+  return request('/system/resources/profile', {
+    method: 'POST',
+    body: JSON.stringify({ profile }),
+  });
+}
+
+export function unloadIdleModels(): Promise<{ unloaded_models: string[]; ram_after_mb: number; vram_free_after_mb: number; snapshot: SystemResourcesSnapshot }> {
+  return request('/system/models/unload', { method: 'POST' });
 }
 
 export function getAnalysis(jobId: string): Promise<ForensicResult> {

@@ -153,7 +153,37 @@ export interface AgentEvent {
   timestamp: string;
 }
 
-export type AnalysisMode = 'forensics' | 'aigc';
+export type AnalysisMode = 'forensics' | 'aigc' | 'auto';
+export type DecisionPolicy = 'forensic_strict' | 'enterprise_balanced' | 'enterprise_auto';
+export type ResourceProfile = 'auto' | 'low_memory' | 'balanced' | 'enterprise';
+
+export interface SystemResourcesSnapshot {
+  configured_profile: ResourceProfile;
+  effective_profile: string;
+  limits: {
+    profile: string;
+    max_resident_models: number;
+    max_free_mb_floor_cap: number;
+    video_max_side: number;
+    video_max_frames: number;
+    cascade_early_exit: boolean;
+    stream_evict_heavy: boolean;
+  };
+  host_memory: {
+    total_mb: number;
+    available_mb: number;
+    used_percent: number;
+  };
+  gpu_memory: {
+    available: boolean;
+    device_name?: string;
+    total_mb: number;
+    allocated_mb: number;
+    reserved_mb: number;
+    free_mb: number;
+  };
+  resident_models: string[];
+}
 
 export interface UploadResponse {
   job_id: string;

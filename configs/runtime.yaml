@@ -11,15 +11,31 @@ max_upload_mb: 512
 # ``auto`` picks CUDA when torch reports an available GPU.
 device: auto
 
+# Adaptive memory & compute profile: auto | low_memory | balanced | enterprise
+# ``auto`` automatically selects ``low_memory`` on <=16GB RAM laptops so all models
+# run natively via LRU eviction without exhausting host RAM.
+resource_profile: auto
+
+# Enterprise decision policy: enterprise_balanced | rapid_triage | strict_judicial
+decision_profile: enterprise_balanced
+
+# Resource profile: lite | balanced | enterprise
+# - lite: max 2 resident heavy models (LRU eviction, ideal for 8-16GB RAM laptops)
+# - balanced: max 3 resident heavy models
+# - enterprise: max 6 resident heavy models (multi-GPU / 64GB+ servers)
+profile: lite
+max_resident_heavy_models: 2
+evict_below_free_mb: 2400
+
 # Use Celery + Redis for the task queue. When false the API runs jobs inline
-# in a background thread pool (single-node dev mode).
-use_queue: true
+# in a background thread pool (single-node / low-memory default).
+use_queue: false
 redis_url: redis://localhost:6379/0
 celery_queue: forensic
 
 # Worker concurrency.
-# The models are heavy; one worker per GPU keeps the VRAM in range.
-worker_concurrency: 2
+# 1 keeps peak RAM/VRAM safe on 16GB/8GB hosts; enterprise profile uses 2+.
+worker_concurrency: 1
 
 # Video frame sampling.
 # 8 fps is a good compromise: enough temporal resolution for rPPG and

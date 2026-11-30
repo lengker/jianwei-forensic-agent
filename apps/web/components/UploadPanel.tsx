@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AnalysisMode } from "@/lib/types";
+import type { AnalysisMode, DecisionPolicy } from "@/lib/types";
 import { Icon } from "./Icon";
 
 type Tab = "image" | "video" | "audio";
 
 interface Props {
-  onAnalyze: (file: File, mode: AnalysisMode) => Promise<void>;
+  onAnalyze: (file: File, mode: AnalysisMode, policy?: DecisionPolicy) => Promise<void>;
+  onAnalyzeBatch?: (files: File[], mode: AnalysisMode, policy?: DecisionPolicy) => Promise<void>;
   busy?: boolean;
   error?: string | null;
 }
@@ -106,29 +107,45 @@ const MISSIONS: Array<{
   key: AnalysisMode;
   label: string;
   hint: string;
-  icon: "shield" | "sparkles";
+  icon: "shield" | "sparkles" | "scan";
   badge: string;
 }> = [
   {
+    key: "auto",
+    label: "全能智能联检",
+    hint: "级联自动路由：局部篡改 + AI 生成双通道按需协同，省显存高准确",
+    icon: "scan",
+    badge: "企业推荐",
+  },
+  {
     key: "forensics",
     label: "修改痕迹检查",
-    hint: "寻找局部修改与拼接留下的痕迹",
+    hint: "专注局部拼接、复制粘贴、Deepfake 与语音克隆定位",
     icon: "shield",
     badge: "多模型协同",
   },
   {
     key: "aigc",
     label: "AI 生成检查",
-    hint: "分析整幅图像中的 AI 生成特征",
+    hint: "分析整幅图像或视频的扩散/GAN 生成频空伪影特征",
     icon: "sparkles",
     badge: "AI 伪影检测",
   },
 ];
 
-export function UploadPanel({ onAnalyze, busy, error }: Props) {
-  const [mode, setMode] = useState<AnalysisMode>("forensics");
+const POLICIES: Array<{ key: DecisionPolicy; label: string; tip: string }> = [
+  { key: "enterprise_balanced", label: "企业风控均衡（推荐）", tip: "强一致正常件自动放行，显著压低人工复核率" },
+  { key: "forensic_strict", label: "司法严苛取证", tip: "重压缩一律不给肯定真图结论，零武断漏判" },
+  { key: "enterprise_auto", label: "高吞吐全自动", tip: "极窄缓冲带，95%+ 流量自动裁决" },
+];
+
+export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
+  const [mode, setMode] = useState<AnalysisMode>("auto");
+  const [policy, setPolicy] = useState<DecisionPolicy>("enterprise_balanced");
   const [tab, setTab] = useState<Tab>("image");
   const [file, setFile] = useState<File | null>(null);
+  const [batchFiles, setBatchFiles] = useState<File[]>([]);
+  const batchInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [sampleError, setSampleError] = useState<string | null>(null);
@@ -408,23 +425,85 @@ export function UploadPanel({ onAnalyze, busy, error }: Props) {
               )}
             </div>
 
-            {/* 开始分析按钮 */}
-            <button
-              type="button"
-              className="btn btn-primary btn-lg"
-              style={{ width: "100%", marginTop: 18 }}
-              disabled={!canAnalyze}
-              onClick={() => {
-                if (file) void onAnalyze(file, mode);
-              }}
-            >
-              <Icon name={busy ? "clock" : "scan"} size={16} strokeWidth={2} />
-              {busy
-                ? "鉴定分析正在进行…"
-                : mode === "aigc"
-                  ? "开始 AI 生成检查"
-                  : "开始检查修改痕迹"}
-            </button>
+            {/* 裁决策略切换条 */}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12, alignItems: "center" }}>
+              <span style={{ fontSize: 11.5, color: "var(--ink-dim)", marginRight: 4 }}>裁决策略：</span>
+              {POLICIES.map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  disabled={busy}
+                  title={p.tip}
+                  onClick={() => setPolicy(p.key)}
+                  className={`tab ${policy === p.key ? "active" : ""}`}
+                  style={{ padding: "4px 10px", fontSize: 11.5 }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {/* 开始分析按钮 & 批量送检 */}
+            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                style={{ flex: 1 }}
+                disabled={!canAnalyze && batchFiles.length === 0}
+                onClick={() => {
+                  if (batchFiles.length > 0 && onAnalyzeBatch) {
+                    void onAnalyzeBatch(batchFiles, mode, policy);
+                  } else if (file) {
+                    void onAnalyze(file, mode, policy);
+                  }
+                }}
+              >
+                <Icon name={busy ? "clock" : "scan"} size={16} strokeWidth={2} />
+                {busy
+                  ? "鉴定分析正在进行…"
+                  : batchFiles.length > 0
+                    ? `批量送检 ${batchFiles.length} 个文件`
+                    : mode === "auto"
+                      ? "开始全能智能联检"
+                      : mode === "aigc"
+                        ? "开始 AI 生成检查"
+                        : "开始检查修改痕迹"}
+              </button>
+              {onAnalyzeBatch && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => batchInputRef.current?.click()}
+                    title="一次选择多个检材进行企业批量分流"
+                  >
+                    <Icon name="layers" size={15} />
+                    批量选档
+                  </button>
+                  <input
+                    ref={batchInputRef}
+                    type="file"
+                    multiple
+                    disabled={busy}
+                    accept={`${ACCEPT.image},${ACCEPT.video},${ACCEPT.audio}`}
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const list = e.target.files ? Array.from(e.target.files) : [];
+                      setBatchFiles(list);
+                      if (list.length > 0) setFile(null);
+                      e.target.value = "";
+                    }}
+                  />
+                </>
+              )}
+            </div>
+            {batchFiles.length > 0 && (
+              <div style={{ marginTop: 8, fontSize: 12, color: "var(--teal)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>已选 {batchFiles.length} 个待批处理文件：{batchFiles.slice(0, 3).map((f) => f.name).join("、")}{batchFiles.length > 3 ? " 等" : ""}</span>
+                <button type="button" className="btn btn-ghost" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => setBatchFiles([])}>清空</button>
+              </div>
+            )}
           </div>
 
           {/* 内置样例检材 */}

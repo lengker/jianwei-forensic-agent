@@ -11,6 +11,9 @@ const nextConfig = {
       // dependency and lets the deployment move the backend without
       // rebuilding the front end.
       { source: '/api/upload', destination: `${api}/upload` },
+      { source: '/api/upload/:path*', destination: `${api}/upload/:path*` },
+      { source: '/api/system/:path*', destination: `${api}/system/:path*` },
+      { source: '/api/enterprise/:path*', destination: `${api}/enterprise/:path*` },
       { source: '/api/health', destination: `${api}/health` },
       { source: '/api/models', destination: `${api}/models` },
       { source: '/api/analysis/:path*', destination: `${api}/analysis/:path*` },

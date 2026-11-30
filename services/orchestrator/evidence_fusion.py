@@ -50,6 +50,7 @@ MODALITY_OF_TOOL: Dict[str, str] = {
     "npr": "aigc",
     "univfd": "aigc",
     "deepfakebench": "video",
+    "video_temporal": "video",
     "optical_flow": "video",
     "temporal_consistency": "video",
     "rppg": "physiological",
@@ -602,6 +603,7 @@ def fuse(
     planned: Optional[Iterable[str]] = None,
     *,
     analysis_mode: Optional[str] = None,
+    decision_policy: Optional[str] = None,
 ) -> FusionResult:
     """Fuse tool results into a global verdict."""
     settings = get_settings()
@@ -704,6 +706,14 @@ def fuse(
     modality_scores: List[Tuple[str, float, float]] = []
     calibration_warnings: List[str] = []
 
+    # Resolve active decision policy preset (forensic_strict | enterprise_balanced | enterprise_auto)
+    # Note: default remains ``forensic_strict`` when caller does not specify ``decision_policy``
+    # so judicial / CI regression suites remain 100% deterministic; enterprise API & Web UI
+    # explicitly pass ``decision_policy`` (defaulting to ``enterprise_balanced``).
+    policy_name = (decision_policy or "forensic_strict").strip().lower()
+    policy_presets = thresholds.get("decision_policy_presets") or {}
+    active_preset = policy_presets.get(policy_name) if policy_name in policy_presets else None
+
     for bucket, items in by_modality.items():
         total_weight = 0.0
         acc = 0.0
@@ -756,6 +766,12 @@ def fuse(
             )
         else:
             score = acc / total_weight
+            if active_preset is not None:
+                from services.orchestrator.meta_fuser import refine_bucket_score
+
+                score = refine_bucket_score(
+                    bucket, float(score), items, scores, quality_profile, policy_name
+                )
         per_modality[bucket] = round(float(score), 6)
         modality_scores.append((bucket, float(score), float(modality_weights.get(bucket, 1.0))))
 
@@ -781,11 +797,23 @@ def fuse(
 
     total_mod_weight = sum(w for _, _, w in modality_scores) or 1.0
     combined_fake = sum(score * w for _, score, w in modality_scores) / total_mod_weight
+    if analysis_mode == "auto" and "image" in per_modality and "aigc" in per_modality:
+        # In unified auto mode, local tampering and whole-image AIGC are orthogonal threats:
+        # a clean AI-generated image has image≈0, aiga≈0.98; a real camera splice has image≈0.95, aigc≈0.
+        # Taking max prevents two orthogonal channels from cancelling each other out into inconclusive!
+        combined_fake = max(float(per_modality["image"]), float(per_modality["aigc"]))
     authenticity = clamp(1.0 - combined_fake)
 
     tool_scores = [effective_fake(r) for r in evidence]
     agreement: Optional[float] = None
-    if len(tool_scores) >= 2:
+    if analysis_mode == "auto" and "image" in per_modality and "aigc" in per_modality:
+        dom_bucket = "aigc" if float(per_modality["aigc"]) >= float(per_modality["image"]) else "image"
+        dom_scores = [effective_fake(r) for r in by_modality.get(dom_bucket, [])]
+        if len(dom_scores) >= 2:
+            agreement = clamp(1.0 - (max(dom_scores) - min(dom_scores)))
+        elif len(tool_scores) >= 2:
+            agreement = clamp(1.0 - (max(tool_scores) - min(tool_scores)))
+    elif len(tool_scores) >= 2:
         agreement = clamp(1.0 - (max(tool_scores) - min(tool_scores)))
     low_independence = len(evidence) < 3
 
@@ -811,6 +839,17 @@ def fuse(
     )
     conf_floor = unvalidated_conf if has_unvalidated else validated_conf
     band = resolve_decision_band(thresholds, active_buckets, quality_profile)
+    if active_preset:
+        if active_buckets == {"image"} and active_preset.get("image_band"):
+            band = (float(active_preset["image_band"][0]), float(active_preset["image_band"][1]))
+        elif active_buckets == {"aigc"} and active_preset.get("aigc_band"):
+            band = (float(active_preset["aigc_band"][0]), float(active_preset["aigc_band"][1]))
+        elif active_buckets == {"video"} and active_preset.get("video_band"):
+            band = (float(active_preset["video_band"][0]), float(active_preset["video_band"][1]))
+        elif active_buckets == {"audio"} and active_preset.get("audio_band"):
+            band = (float(active_preset["audio_band"][0]), float(active_preset["audio_band"][1]))
+        elif analysis_mode == "auto" and active_buckets == {"image", "aigc"} and active_preset.get("image_band"):
+            band = (float(active_preset["image_band"][0]), float(active_preset["image_band"][1]))
 
     # Band first; C1 may force inconclusive; then the shared sensitivity gate.
     # Sensitivity MUST go through suppress_genuine_by_sensitivity / decide_verdict
@@ -830,16 +869,18 @@ def fuse(
     # Preserve the suspicious evidence for review instead of labelling a real
     # photograph synthetic on one detector's response alone.
     if verdict == "manipulated" and "aigc" in active_buckets:
-        required = int(thresholds.get("aigc_min_positive_methods", 2))
-        cutoffs = thresholds.get("tool_thresholds", {}) or {}
-        positive = {r.tool for r in by_modality.get("aigc", [])
-                    if r.backend == "native" and effective_fake(r) >= float(cutoffs.get(r.tool, 0.5))}
-        if len(positive) < required:
-            verdict = "inconclusive"
-            inconclusive_reason = (
-                "仅有单一检测方法提示生成痕迹，其他方法未能相互印证；"
-                "暂不能认定为 AI 生成，请结合原始文件复核"
-            )
+        aigc_dominant = analysis_mode != "auto" or float(per_modality.get("aigc", 0.0)) >= float(per_modality.get("image", 0.0))
+        if aigc_dominant:
+            required = int(thresholds.get("aigc_min_positive_methods", 2))
+            cutoffs = thresholds.get("tool_thresholds", {}) or {}
+            positive = {r.tool for r in by_modality.get("aigc", [])
+                        if r.backend == "native" and effective_fake(r) >= float(cutoffs.get(r.tool, 0.5))}
+            if len(positive) < required:
+                verdict = "inconclusive"
+                inconclusive_reason = (
+                    "仅有单一检测方法提示生成痕迹，其他方法未能相互印证；"
+                    "暂不能认定为 AI 生成，请结合原始文件复核"
+                )
 
     # C1: unvalidated / decisive_allowed=false modalities may never issue a
     # hard genuine/manipulated call. Evidence rows stay in the report.
@@ -852,9 +893,34 @@ def fuse(
         verdict = "inconclusive"
 
     sensitivity = estimate_sensitivity(quality_profile, active_buckets, settings.thresholds or {})
-    verdict, inconclusive_reason = suppress_genuine_by_sensitivity(
-        verdict, inconclusive_reason, sensitivity
-    )
+    if active_preset and sensitivity:
+        sensitivity = dict(sensitivity)
+        if active_preset.get("min_tpr_for_genuine") is not None:
+            sensitivity["min_tpr_for_genuine"] = float(active_preset["min_tpr_for_genuine"])
+
+    allow_reenc_pass = False
+    if active_preset and active_preset.get("allow_reencoded_high_conf_genuine") and verdict == "genuine":
+        q_est = float(quality_profile.get("quality_estimate") or -1.0)
+        min_q = float(active_preset.get("reencoded_genuine_min_quality", 58.0))
+        min_a = float(active_preset.get("reencoded_genuine_min_auth", 0.78))
+        min_ag = float(active_preset.get("reencoded_genuine_min_agreement", 0.78))
+        if (q_est <= 0 or q_est >= min_q) and authenticity >= min_a and (agreement is None or agreement >= min_ag):
+            allow_reenc_pass = True
+
+    if not allow_reenc_pass:
+        verdict, inconclusive_reason = suppress_genuine_by_sensitivity(
+            verdict, inconclusive_reason, sensitivity
+        )
+
+    try:
+        from services.orchestrator.meta_fuser import classify_enterprise_disposition
+
+        quality_profile = dict(quality_profile)
+        quality_profile["enterprise_triage"] = classify_enterprise_disposition(
+            verdict, authenticity, per_modality, policy_name
+        )
+    except Exception:
+        pass
 
     if verdict == "inconclusive":
         risk = RiskLevel.INCONCLUSIVE
