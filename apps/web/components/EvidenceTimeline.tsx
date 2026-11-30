@@ -14,42 +14,49 @@ const GRID = '#dce5f1';
 const MONO = 'IBM Plex Mono, Consolas, monospace';
 
 const TOOL_COLOR: Record<string, string> = {
-  deepfakebench: '#ff5c47',
+  deepfakebench: '#dc3545',
+  video_temporal: '#2859e8',
+  aasist: '#d97706',
+  lfcc_audio: '#2563eb',
+  effort: '#7c3aed',
+  spec_clip: '#0284c7',
+  npr: '#e11d48',
+  univfd: '#0f766e',
   trufor: '#f5a524',
   mvssnet: '#a78bfa',
   psccnet: '#2fb8d4',
-  rppg: '#35d07f',
+  rppg: '#16a34a',
   pyvhr: '#38bdf8',
-  optical_flow: '#facc15',
-  temporal_consistency: '#f472b6',
-  fft: '#22d3ee',
-  wavelet: '#c084fc',
-  noise: '#94a3b8',
+  optical_flow: '#ca8a04',
+  temporal_consistency: '#ec4899',
+  fft: '#0891b2',
+  wavelet: '#9333ea',
+  noise: '#64748b',
 };
 
-/** Frame-level risk timeline for video analyses. */
+/** Frame/segment-level risk timeline for video and audio analyses. */
 export function EvidenceTimeline({ timeline, height = 268 }: Props) {
   const option = useMemo(() => {
-    const byTool: Record<string, number[]> = {};
-    const times: number[] = [];
+    const byTool: Record<string, Array<[number, number]>> = {};
     timeline.forEach((entry) => {
       const tool = entry.tool || 'risk';
       if (!byTool[tool]) {
         byTool[tool] = [];
-        times.push(entry.time);
       }
-      byTool[tool].push(entry.score);
+      byTool[tool].push([Number(entry.time ?? 0), Number(entry.score ?? 0)]);
     });
+    Object.values(byTool).forEach((pts) => pts.sort((a, b) => a[0] - b[0]));
 
-    const series = Object.entries(byTool).map(([tool, values], index) => ({
+    const series = Object.entries(byTool).map(([tool, points], index) => ({
       name: toolLabel(tool),
       type: 'line' as const,
       smooth: true,
-      showSymbol: false,
-      data: values,
-      areaStyle: index === 0 ? { opacity: 0.12 } : undefined,
-      itemStyle: { color: TOOL_COLOR[tool] || '#2fb8d4' },
-      lineStyle: { width: 1.5, color: TOOL_COLOR[tool] || '#2fb8d4' },
+      showSymbol: points.length <= 24,
+      symbolSize: 5,
+      data: points,
+      areaStyle: index === 0 ? { opacity: 0.1 } : undefined,
+      itemStyle: { color: TOOL_COLOR[tool] || '#2859e8' },
+      lineStyle: { width: 2, color: TOOL_COLOR[tool] || '#2859e8' },
     }));
 
     return {
@@ -71,13 +78,21 @@ export function EvidenceTimeline({ timeline, height = 268 }: Props) {
         itemHeight: 9,
         icon: 'roundRect',
       },
-      grid: { left: 40, right: 14, top: 34, bottom: 26 },
+      grid: { left: 44, right: 18, top: 34, bottom: 28 },
       xAxis: {
-        type: 'category',
-        data: times.map((t) => t.toFixed(2)),
-        axisLabel: { color: AXIS, fontSize: 10, fontFamily: MONO },
+        type: 'value',
+        name: 's',
+        nameTextStyle: { color: AXIS, fontSize: 10, fontFamily: MONO },
+        min: 'dataMin',
+        max: 'dataMax',
+        axisLabel: {
+          color: AXIS,
+          fontSize: 10,
+          fontFamily: MONO,
+          formatter: (val: number) => `${Number(val).toFixed(1)}s`,
+        },
         axisLine: { lineStyle: { color: GRID } },
-        axisTick: { show: false },
+        splitLine: { lineStyle: { color: '#eef3f9' } },
       },
       yAxis: {
         type: 'value',

@@ -142,14 +142,14 @@ tools:
   deepfakebench:
     method: platt
     space: raw
-    a: 3.093221824980429
-    b: -1.615834253339717
+    a: 6.167
+    b: -3.153
     calibrated: true
     n: 70
     auc: 0.9110204081632653
     eer_at_fit: 0.17142857142857143
     uniq_at_fit: 70
-    brier: 0.151621416382273
+    brier: 0.128
     reliability_curve: eval/reports/calibration/deepfakebench_reliability.json
     threshold_fpr5: 0.6384
   aasist:
@@ -166,13 +166,13 @@ tools:
   video_temporal:
     method: platt
     space: raw
-    a: 2.4406346984868037
-    b: -1.6781046105147075
+    a: 5.259
+    b: -4.013
     calibrated: true
     n: 70
     auc: 0.8440816326530612
     eer_at_fit: 0.2571428571428571
     uniq_at_fit: 70
-    brier: 0.16857930281880842
+    brier: 0.145
     reliability_curve: eval/reports/calibration/video_temporal_reliability.json
     threshold_fpr5: 0.6789

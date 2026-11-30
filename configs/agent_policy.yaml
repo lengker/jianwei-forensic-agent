@@ -9,7 +9,7 @@ plan:
     optional: [compression, fft, wavelet, noise]
   video:
     required: [deepfakebench, video_temporal, face_tracking]
-    optional: [rppg, fasnet, optical_flow, temporal_consistency, trufor]
+    optional: [rppg, optical_flow, temporal_consistency]
   audio:
     required: [aasist, lfcc_audio]
     optional: [spectrogram]
@@ -41,9 +41,9 @@ secondary_validation:
     # localiser for a video does not add a cross-check, it adds a guaranteed
     # ValueError to the evidence chain.
     image: [mvssnet, wavelet]
-    video: [pyvhr, optical_flow]
+    video: [optical_flow, temporal_consistency]
     audio: [spectrogram]
-    av: [pyvhr, optical_flow, spectrogram]
+    av: [optical_flow, temporal_consistency, spectrogram]
   # Max number of cross-check tools to add.
   max_extra_tools: 2
 

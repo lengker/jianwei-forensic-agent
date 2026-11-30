@@ -290,6 +290,7 @@ class ForensicAgent:
             frames, video = self._load_video()
             payload["frames"] = frames
             payload["video"] = video
+            payload["frame_times"] = [float(getattr(f, "timestamp", i / 25.0)) for i, f in enumerate(frames)]
             payload["source_fps"] = float(self.media.fps or 0.0)
             # Operators reason about the *sampled* sequence, not the container:
             # passing the container fps here silently corrupts every spectral
@@ -304,8 +305,32 @@ class ForensicAgent:
             )
             faces = self._detect_faces_in_video(frames)
             payload["faces"] = faces
-            payload["face_count"] = len(faces)
+            payload["face_count"] = sum(1 for f in faces if f)
             payload["video_path"] = str(self.source_path)
+
+            # Extract embedded audio track for AV containers (or videos with sound)
+            # so audio anti-spoofing (AASIST + LFCC-Phase) runs alongside video deepfake detection.
+            if modality == Modality.AV or bool(self.media.has_audio):
+                try:
+                    samples, sample_rate = self._load_audio()
+                    if samples is not None and samples.size >= 3200:
+                        payload["samples"] = samples
+                        payload["sample_rate"] = sample_rate
+                        dur = samples.size / max(1, sample_rate)
+                        self.media.has_audio = True
+                        self.media.modality = Modality.AV
+                        self._emit(
+                            AgentEventType.LOG,
+                            f"已提取视频伴随音轨：{dur:.2f}s · {sample_rate} Hz（启用音视频联合取证）",
+                            progress=0.18,
+                            payload={"audio_duration_sec": round(dur, 3), "sample_rate": sample_rate},
+                        )
+                    elif modality == Modality.AV:
+                        self.media.modality = Modality.VIDEO
+                except Exception as exc:
+                    logger.info("video audio extraction skipped for %s: %s", self.source_path.name, exc)
+                    if modality == Modality.AV:
+                        self.media.modality = Modality.VIDEO
         elif modality == Modality.AUDIO:
             samples, sample_rate = self._load_audio()
             payload["samples"] = samples
@@ -405,11 +430,19 @@ class ForensicAgent:
         tracker = FaceTracker()
         per_frame_faces: List[Any] = []
         tracked_total = 0
-        for frame in frames:
-            faces = detector.detect(frame.image)
-            if faces:
-                faces = tracker.update(faces)
-                tracked_total = max(tracked_total, tracker.active_tracks)
+        # Stride face detection on long sampled clips (~24 keyframe probes) and
+        # propagate the tracked ROI across adjacent frames to cut CPU latency 4-6x.
+        stride = max(1, len(frames) // 24) if len(frames) > 24 else 1
+        last_faces: List[Any] = []
+        for idx, frame in enumerate(frames):
+            if idx % stride == 0 or idx == len(frames) - 1:
+                faces = detector.detect(frame.image)
+                if faces:
+                    faces = tracker.update(faces)
+                    tracked_total = max(tracked_total, tracker.active_tracks)
+                last_faces = faces
+            else:
+                faces = last_faces
             per_frame_faces.append(faces)
 
         detected = sum(1 for f in per_frame_faces if f)
@@ -436,9 +469,21 @@ class ForensicAgent:
         return per_frame_faces
     # ------------------------------------------------------------------ #
     def _plan(self, payload: Dict[str, Any]) -> Any:
-        has_face = bool(payload.get("faces"))
+        raw_faces = payload.get("faces") or []
+        if self.media.modality == Modality.IMAGE:
+            has_face = bool(raw_faces)
+        else:
+            has_face = any(bool(f) for f in raw_faces)
+        has_audio_samples = (
+            payload.get("samples") is not None and len(payload["samples"]) >= 3200
+        )
         analysis_mode = str(self.media.extra.get("analysis_mode") or "forensics")
-        plan = plan_for(self.media, has_face=has_face, analysis_mode=analysis_mode)
+        plan = plan_for(
+            self.media,
+            has_face=has_face,
+            analysis_mode=analysis_mode,
+            has_audio_samples=has_audio_samples,
+        )
         mode_label = {
             "aigc": "AIGC生成检测",
             "auto": "智能全能联检（级联路由）",

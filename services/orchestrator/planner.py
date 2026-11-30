@@ -85,12 +85,13 @@ def plan_for(
     media: MediaMetadata,
     has_face: bool = False,
     analysis_mode: str = "forensics",
+    has_audio_samples: bool = False,
 ) -> AnalysisPlan:
     """Build the operator plan for the given media.
 
     ``analysis_mode``:
       - ``forensics`` — pixel/tampering / deepfake localisation (default)
-      - ``aigc`` — whole-image/video generative-content detection (Effort)
+      - ``aigc`` — whole-image/video/audio generative-content detection
     """
     settings = get_settings()
     policy = settings.policy.get("plan", {}) or {}
@@ -121,13 +122,15 @@ def plan_for(
         mode = "forensics"
 
     if mode == "aigc":
-        if modality in (Modality.VIDEO, Modality.AV):
+        if modality == Modality.AUDIO:
+            key = "audio"
+        elif modality in (Modality.VIDEO, Modality.AV):
             key = "aigc_video"
         else:
             key = "aigc_image"
     else:
         key = modality.value
-        if modality == Modality.AV:
+        if modality == Modality.AV or (modality == Modality.VIDEO and has_audio_samples):
             key = "av"
         elif modality == Modality.UNKNOWN:
             key = "image"

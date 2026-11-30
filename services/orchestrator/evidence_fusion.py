@@ -632,7 +632,7 @@ def fuse(
         # Localisation negatives therefore cannot refute generation evidence.
         outside_task = (
             analysis_mode == "aigc"
-            and MODALITY_OF_TOOL.get(result.tool) not in ("aigc",)
+            and MODALITY_OF_TOOL.get(result.tool) not in ("aigc", "audio")
             and result.tool not in conditioning_names()
         )
         if outside_task:
@@ -650,7 +650,7 @@ def fuse(
     planned_for_fusion = [t for t in planned_list if gate_decide(t).passed]
     if analysis_mode == "aigc":
         planned_for_fusion = [t for t in planned_for_fusion
-                              if MODALITY_OF_TOOL.get(t) == "aigc" or t in conditioning_names()]
+                              if MODALITY_OF_TOOL.get(t) in ("aigc", "audio") or t in conditioning_names()]
     usable, missing = _split_results(fusion_pool)
 
     # Conditioning operators describe the input; they never enter the score,
@@ -815,17 +815,32 @@ def fuse(
 
     total_mod_weight = sum(w for _, _, w in modality_scores) or 1.0
     combined_fake = sum(score * w for _, score, w in modality_scores) / total_mod_weight
+    orthogonal_av = "video" in per_modality and "audio" in per_modality
     if analysis_mode == "auto" and "image" in per_modality and "aigc" in per_modality:
         # In unified auto mode, local tampering and whole-image AIGC are orthogonal threats:
         # a clean AI-generated image has image≈0, aiga≈0.98; a real camera splice has image≈0.95, aigc≈0.
         # Taking max prevents two orthogonal channels from cancelling each other out into inconclusive!
         combined_fake = max(float(per_modality["image"]), float(per_modality["aigc"]))
+    elif orthogonal_av:
+        # In AV clips, visual face-swap and audio voice-cloning are orthogonal attack surfaces:
+        # a deepfake face with genuine voice (or real video dubbed with TTS) must not cancel out!
+        v_score = float(per_modality["video"])
+        a_score = float(per_modality["audio"])
+        if max(v_score, a_score) >= 0.62:
+            combined_fake = max(v_score, a_score)
     authenticity = clamp(1.0 - combined_fake)
 
     tool_scores = [effective_fake(r) for r in evidence]
     agreement: Optional[float] = None
     if analysis_mode == "auto" and "image" in per_modality and "aigc" in per_modality:
         dom_bucket = "aigc" if float(per_modality["aigc"]) >= float(per_modality["image"]) else "image"
+        dom_scores = [effective_fake(r) for r in by_modality.get(dom_bucket, [])]
+        if len(dom_scores) >= 2:
+            agreement = clamp(1.0 - (max(dom_scores) - min(dom_scores)))
+        elif len(tool_scores) >= 2:
+            agreement = clamp(1.0 - (max(tool_scores) - min(tool_scores)))
+    elif orthogonal_av:
+        dom_bucket = "audio" if float(per_modality["audio"]) >= float(per_modality["video"]) else "video"
         dom_scores = [effective_fake(r) for r in by_modality.get(dom_bucket, [])]
         if len(dom_scores) >= 2:
             agreement = clamp(1.0 - (max(dom_scores) - min(dom_scores)))
@@ -866,6 +881,11 @@ def fuse(
             band = (float(active_preset["video_band"][0]), float(active_preset["video_band"][1]))
         elif active_buckets == {"audio"} and active_preset.get("audio_band"):
             band = (float(active_preset["audio_band"][0]), float(active_preset["audio_band"][1]))
+        elif active_buckets == {"video", "audio"}:
+            dom = "audio" if float(per_modality.get("audio", 0.0)) >= float(per_modality.get("video", 0.0)) else "video"
+            key = f"{dom}_band"
+            if active_preset.get(key):
+                band = (float(active_preset[key][0]), float(active_preset[key][1]))
         elif analysis_mode == "auto" and active_buckets == {"image", "aigc"} and active_preset.get("image_band"):
             band = (float(active_preset["image_band"][0]), float(active_preset["image_band"][1]))
 

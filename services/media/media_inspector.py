@@ -164,6 +164,24 @@ def _fill_audio_metadata(path: Path, metadata: MediaMetadata) -> None:
     except Exception as exc:
         logger.debug("soundfile probe failed: %s", exc)
 
+    try:
+        import av
+
+        with av.open(str(path)) as container:
+            stream = next((s for s in container.streams if s.type == "audio"), None)
+            if stream is not None:
+                dur = float(container.duration or 0) / 1_000_000.0
+                if dur <= 0 and stream.duration and stream.time_base:
+                    dur = float(stream.duration * stream.time_base)
+                metadata.duration_sec = round(max(0.0, dur), 3)
+                metadata.audio_sample_rate = int(getattr(stream, "rate", 0) or 0)
+                metadata.audio_channels = int(getattr(stream, "channels", 0) or 0)
+                codec_ctx = getattr(stream, "codec_context", None)
+                metadata.codec = getattr(codec_ctx, "name", "") or path.suffix.lstrip(".").lower()
+                return
+    except Exception as exc:
+        logger.debug("pyav audio probe failed: %s", exc)
+
     import wave
 
     try:

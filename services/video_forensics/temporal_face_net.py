@@ -178,12 +178,20 @@ class VideoTemporalAdapter(ForensicModelAdapter):
             crops.append(resized.astype(np.float32) / 255.0)
 
         clips: List[np.ndarray] = []
+        clip_times: List[float] = []
+        raw_times = payload.get("frame_times") or [
+            float(getattr(f, "timestamp", i / 25.0)) for i, f in enumerate(frames)
+        ]
+        sub_times = [float(raw_times[int(i)]) if int(i) < len(raw_times) else float(int(i)) for i in idx]
         if len(crops) <= n_clip:
             pad = crops + [crops[-1]] * (n_clip - len(crops))
             clips.append(np.stack(pad, axis=0))
+            clip_times.append(round(float(np.mean(sub_times)) if sub_times else 0.0, 3))
         else:
             for start in (0, max(0, (len(crops) - n_clip) // 2), len(crops) - n_clip):
                 clips.append(np.stack(crops[start : start + n_clip], axis=0))
+                seg_t = sub_times[start : start + n_clip]
+                clip_times.append(round(float(np.mean(seg_t)) if seg_t else 0.0, 3))
 
         seq_tensor = torch.from_numpy(np.stack(clips, axis=0)).permute(0, 1, 4, 2, 3).float().to(self.device)
         clip_model = get_shared_clip_vit_l14(device=self.device)
@@ -195,6 +203,10 @@ class VideoTemporalAdapter(ForensicModelAdapter):
         peak = clamp(float(np.max(probs)))
         ci_lo = float(np.min(probs))
         ci_hi = float(np.max(probs))
+        timeline = [
+            {"time": t, "score": round(clamp(float(p)), 4), "peak": round(clamp(float(p)), 4)}
+            for t, p in zip(clip_times, probs)
+        ]
         return {
             "fake_score": fake,
             "localization_score": peak,
@@ -204,6 +216,7 @@ class VideoTemporalAdapter(ForensicModelAdapter):
                 "clip_scores": [round(float(p), 4) for p in probs],
                 "ci95": [round(ci_lo, 4), round(ci_hi, 4)],
                 "n_clips": len(clips),
+                "timeline": timeline,
                 "native": True,
             },
             "warnings": [],

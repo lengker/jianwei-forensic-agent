@@ -1712,6 +1712,49 @@
   margin-top: 22px;
   padding-top: 16px;
 }
+.wb-audio-player {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  border: 1px solid #d9e3f2;
+  background: linear-gradient(180deg, #f8faff 0%, #f2f6fe 100%);
+}
+.wb-audio-player-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: #364c6b;
+}
+.wb-audio-player-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.wb-audio-player-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: #556b89;
+}
+.wb-audio-player-chips span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eaf0ff;
+  color: #244ec9;
+}
+.wb-audio-player audio {
+  width: 100%;
+  height: 38px;
+}
 .workbench .wb-score-details summary {
   cursor: pointer;
   font-size: 12px;

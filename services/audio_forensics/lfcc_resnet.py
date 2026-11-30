@@ -183,12 +183,14 @@ class LFCCAudioAdapter(ForensicModelAdapter):
             }
         if self.backend == "native" and self._model is not None:
             try:
-                return self._predict_native(samples, sample_rate)
+                return self._predict_native(samples, sample_rate, payload)
             except Exception as exc:
                 logger.warning("LFCC-Audio native failed (%s); using heuristic", exc)
         return self._predict_heuristic(samples, sample_rate)
 
-    def _predict_native(self, samples: np.ndarray, sample_rate: int) -> Dict[str, Any]:
+    def _predict_native(
+        self, samples: np.ndarray, sample_rate: int, payload: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         if sample_rate != 16000 and sample_rate > 0:
             from services.media.audio_extractor import _resample
 
@@ -196,12 +198,16 @@ class LFCCAudioAdapter(ForensicModelAdapter):
 
         win_len = 64000  # 4.0 seconds @ 16kHz
         hop = 32000
+        dur_sec = samples.size / 16000.0
         if samples.size < win_len:
             reps = int(math.ceil(win_len / max(1, samples.size)))
             padded = np.tile(samples, reps)[:win_len]
             windows = [padded]
+            win_times = [round(dur_sec * 0.5, 3)]
         else:
-            windows = [samples[s : s + win_len] for s in range(0, samples.size - win_len + 1, hop)][:16]
+            starts = list(range(0, samples.size - win_len + 1, hop))[:16]
+            windows = [samples[s : s + win_len] for s in starts]
+            win_times = [round((s + win_len * 0.5) / 16000.0, 3) for s in starts]
 
         batch = torch.from_numpy(np.stack(windows, axis=0)).float().to(self.device)
         with torch.inference_mode():
@@ -212,17 +218,59 @@ class LFCCAudioAdapter(ForensicModelAdapter):
         peak = clamp(float(np.max(probs)))
         ci_lo = float(np.percentile(probs, 10)) if probs.size >= 3 else fake
         ci_hi = float(np.percentile(probs, 90)) if probs.size >= 3 else fake
+        timeline = [
+            {"time": t, "score": round(clamp(float(p)), 4), "peak": round(clamp(float(p)), 4)}
+            for t, p in zip(win_times, probs)
+        ]
+
+        artifacts: List[str] = []
+        heatmap_uri: Optional[str] = None
+        overlay_uri: Optional[str] = None
+        out_dir = (payload or {}).get("artifact_dir")
+        if out_dir is not None:
+            from services.audio_forensics.spectrogram import (
+                plot_audio_forensics,
+                plot_phase_residual_map,
+            )
+
+            stem = (payload or {}).get("stem", "primary")
+            heatmap_uri = plot_audio_forensics(
+                samples,
+                16000,
+                Path(out_dir) / f"{stem}_lfcc_audio_heatmap.png",
+                window_scores=[float(p) for p in probs],
+                window_times=win_times,
+                title="LFCC-Phase Window Spoof Risk & Linear STFT Spectrum (0–8 kHz)",
+                threshold=0.58,
+            )
+            overlay_uri = plot_phase_residual_map(
+                samples,
+                16000,
+                Path(out_dir) / f"{stem}_lfcc_audio_overlay.png",
+                title="LFCC Spectral Delta & Phase Group-Delay Residual",
+            )
+            if heatmap_uri:
+                artifacts.append(heatmap_uri)
+            if overlay_uri:
+                artifacts.append(overlay_uri)
+
         return {
             "fake_score": fake,
             "localization_score": peak,
             "reliability_score": 0.88,
             "confidence": clamp(fake * 0.88),
+            "heatmap_uri": heatmap_uri,
+            "overlay_uri": overlay_uri,
+            "artifacts": artifacts,
             "metrics": {
                 "window_scores": [round(float(p), 6) for p in probs],
                 "mean": round(fake, 6),
                 "peak": round(peak, 6),
                 "ci_80": [round(ci_lo, 4), round(ci_hi, 4)],
                 "window_count": int(len(windows)),
+                "duration_sec": round(dur_sec, 3),
+                "sample_rate": 16000,
+                "timeline": timeline,
                 "features": "linear_stft+delta+phase_group_delay",
                 "native": True,
             },

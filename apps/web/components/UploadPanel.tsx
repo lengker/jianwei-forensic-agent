@@ -95,6 +95,12 @@ const SAMPLES_AIGC: Array<{
     icon: "video",
     type: "AI 视频",
   },
+  {
+    label: "语音片段",
+    file: "sample_audio.wav",
+    icon: "audio",
+    type: "语音鉴伪",
+  },
 ];
 
 function formatSize(bytes: number): string {
@@ -185,10 +191,6 @@ export function UploadPanel({
   }, [file]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (mode === "aigc" && tab === "audio") setTab("image");
-  }, [mode, tab]);
 
   // Pointer-driven tilt on the tray.
   const handlePointerMove = useCallback(
@@ -333,9 +335,7 @@ export function UploadPanel({
 
               {/* 格式标签页 */}
               <div className="upload-tabs" role="tablist" aria-label="检材类型">
-                {TABS.filter(
-                  (item) => mode !== "aigc" || item.key !== "audio",
-                ).map((item) => (
+                {TABS.map((item) => (
                   <button
                     key={item.key}
                     className={`tab ${tab === item.key ? "active" : ""}`}

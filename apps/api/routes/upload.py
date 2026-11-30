@@ -91,10 +91,10 @@ async def _ingest_single_upload(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"unsupported analysis_mode '{analysis_mode}'. allowed: {sorted(ANALYSIS_MODES)}",
         )
-    if mode == "aigc" and modality not in (Modality.IMAGE, Modality.VIDEO, Modality.AV):
+    if mode == "aigc" and modality not in (Modality.IMAGE, Modality.VIDEO, Modality.AV, Modality.AUDIO):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="AIGC generation detection currently supports image/video only",
+            detail="AIGC generation detection currently supports image/video/audio only",
         )
     media.extra["analysis_mode"] = mode
     if decision_policy:

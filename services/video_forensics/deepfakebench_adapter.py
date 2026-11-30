@@ -199,6 +199,159 @@ class DeepfakeBenchAdapter(ForensicModelAdapter):
         y1 = max(0, min(h - side, y1))
         return image[y1 : y1 + side, x1 : x1 + side]
 
+    @staticmethod
+    def _extract_face_box(face_entry: Any) -> Optional[tuple[int, int, int, int]]:
+        if isinstance(face_entry, (list, tuple)) and face_entry:
+            cand = max(
+                face_entry,
+                key=lambda f: getattr(f, "area", 0)
+                if hasattr(f, "area")
+                else (f.get("w", 0) * f.get("h", 0) if isinstance(f, dict) else 0),
+            )
+            if hasattr(cand, "box"):
+                b = cand.box
+                return (int(b[0]), int(b[1]), int(b[2]), int(b[3]))
+            if isinstance(cand, dict) and "w" in cand:
+                return (int(cand["x"]), int(cand["y"]), int(cand["w"]), int(cand["h"]))
+        elif hasattr(face_entry, "box"):
+            b = face_entry.box
+            return (int(b[0]), int(b[1]), int(b[2]), int(b[3]))
+        return None
+
+    @staticmethod
+    def _save_video_visuals(
+        images: List[np.ndarray],
+        idxs: List[int],
+        boxes: List[Optional[tuple[int, int, int, int]]],
+        scores: List[float],
+        valid_times: List[float],
+        seg_scores: np.ndarray,
+        ci_low: float,
+        ci_high: float,
+        payload: Dict[str, Any],
+    ) -> tuple[Optional[str], Optional[str], List[str]]:
+        """Render keyframe face-ROI contact sheet (overlay) + frame-risk curve (heatmap)."""
+        out_dir = payload.get("artifact_dir")
+        if out_dir is None or not scores:
+            return None, None, []
+        import cv2
+        from services.core.utils import artifact_uri
+
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stem = payload.get("stem", "primary")
+        artifacts: List[str] = []
+        overlay_uri: Optional[str] = None
+        heatmap_uri: Optional[str] = None
+
+        # 1) Keyframe face-ROI contact sheet (up to 4 temporally spread high-risk frames)
+        try:
+            n_eval = len(scores)
+            order = sorted(range(n_eval), key=lambda k: scores[k], reverse=True)
+            chosen: List[int] = []
+            min_gap = max(1, n_eval // 6)
+            for k in order:
+                if all(abs(k - c) >= min_gap for c in chosen):
+                    chosen.append(k)
+                if len(chosen) >= 4:
+                    break
+            for k in order:
+                if len(chosen) >= min(4, n_eval):
+                    break
+                if k not in chosen:
+                    chosen.append(k)
+            chosen.sort()
+
+            tile_w, tile_h = 360, 224
+            tiles: List[np.ndarray] = []
+            for k in chosen:
+                frame_rgb = images[idxs[k]].copy()
+                fh, fw = frame_rgb.shape[:2]
+                box = boxes[k]
+                sc = float(scores[k])
+                color = (220, 53, 69) if sc >= 0.60 else ((245, 158, 11) if sc >= 0.35 else (22, 163, 74))
+                if box is not None and box[2] >= 16 and box[3] >= 16:
+                    x, y, bw, bh = box
+                    x1, y1 = max(0, x), max(0, y)
+                    x2, y2 = min(fw - 1, x + bw), min(fh - 1, y + bh)
+                    thick = max(2, int(round(min(fw, fh) / 140.0)))
+                    cv2.rectangle(frame_rgb, (x1, y1), (x2, y2), color, thick)
+
+                # Fit aspect ratio cleanly inside tile canvas
+                canvas = np.full((tile_h, tile_w, 3), 241, dtype=np.uint8)
+                body_h = tile_h - 30
+                scale = min(tile_w / max(1, fw), body_h / max(1, fh))
+                nw, nh = max(1, int(round(fw * scale))), max(1, int(round(fh * scale)))
+                resized = cv2.resize(frame_rgb, (nw, nh), interpolation=cv2.INTER_AREA)
+                ox = (tile_w - nw) // 2
+                oy = 30 + (body_h - nh) // 2
+                canvas[oy : oy + nh, ox : ox + nw] = resized
+
+                # Top bar with timestamp & risk badge
+                canvas[:30, :] = (24, 44, 71)
+                label = f"t={valid_times[k]:.2f}s  |  Risk {sc * 100:.1f}%"
+                cv2.putText(canvas, label, (10, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (255, 255, 255), 1, cv2.LINE_AA)
+                cv2.rectangle(canvas, (tile_w - 14, 9), (tile_w - 6, 21), color, -1)
+                tiles.append(canvas)
+
+            if tiles:
+                pad = 8
+                cols = 2 if len(tiles) >= 2 else 1
+                rows = (len(tiles) + cols - 1) // cols
+                grid_h = rows * tile_h + (rows + 1) * pad
+                grid_w = cols * tile_w + (cols + 1) * pad
+                grid = np.full((grid_h, grid_w, 3), 246, dtype=np.uint8)
+                for idx_t, tile in enumerate(tiles):
+                    r, c = divmod(idx_t, cols)
+                    y0 = pad + r * (tile_h + pad)
+                    x0 = pad + c * (tile_w + pad)
+                    grid[y0 : y0 + tile_h, x0 : x0 + tile_w] = tile
+                ov_path = out_dir / f"{stem}_deepfakebench_overlay.png"
+                from PIL import Image
+
+                Image.fromarray(grid).save(str(ov_path))
+                overlay_uri = artifact_uri(ov_path)
+                artifacts.append(overlay_uri)
+        except Exception as exc:
+            logger.debug("DeepfakeBench overlay generation skipped: %s", exc)
+
+        # 2) Frame & Segment Risk Curve + 95% CI band
+        try:
+            import matplotlib
+
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+
+            fig, ax = plt.subplots(figsize=(9.6, 3.6))
+            fig.patch.set_facecolor("#ffffff")
+            ax.set_facecolor("#f8fafd")
+            ax.plot(valid_times, scores, color="#2859e8", linewidth=1.6, marker="o", markersize=3.2, alpha=0.85, label="Frame Risk")
+            if seg_scores.size >= 2 and seg_scores.size <= len(valid_times):
+                offset = (len(valid_times) - seg_scores.size) // 2
+                seg_t = valid_times[offset : offset + seg_scores.size]
+                ax.plot(seg_t, seg_scores, color="#dc3545", linewidth=2.2, label="Segment Trend")
+            ax.axhspan(ci_low, ci_high, color="#2859e8", alpha=0.10, label=f"95% CI [{ci_low:.2f}, {ci_high:.2f}]")
+            ax.axhline(0.6384, color="#f59e0b", linestyle="--", linewidth=1.1, label="Alert Threshold")
+            ax.set_ylim(-0.04, 1.06)
+            ax.set_xlabel("Time (s)", fontsize=9, color="#475b75")
+            ax.set_ylabel("Deepfake Risk", fontsize=9, color="#475b75")
+            ax.set_title("Frame-Level Face Manipulation Risk & 95% CI", fontsize=11, fontweight="semibold", color="#182c47", pad=8)
+            ax.grid(color="#e2eaf4", linewidth=0.6)
+            ax.legend(loc="upper right", fontsize=8, frameon=True, facecolor="#ffffff", edgecolor="#d7e1ef")
+            ax.tick_params(labelsize=8.5, colors="#475b75")
+            for spine in ax.spines.values():
+                spine.set_color("#d7e1ef")
+            fig.tight_layout()
+            hm_path = out_dir / f"{stem}_deepfakebench_heatmap.png"
+            fig.savefig(str(hm_path), dpi=130)
+            plt.close(fig)
+            heatmap_uri = artifact_uri(hm_path)
+            artifacts.append(heatmap_uri)
+        except Exception as exc:
+            logger.debug("DeepfakeBench heatmap plot skipped: %s", exc)
+
+        return overlay_uri, heatmap_uri, artifacts
+
     def _predict_native(self, images: List[np.ndarray], payload: Dict[str, Any]) -> Dict[str, Any]:
         """Run the upstream detector over face-cropped frames with 3-scale aggregation & 95% CI.
 
@@ -212,7 +365,10 @@ class DeepfakeBenchAdapter(ForensicModelAdapter):
 
         resolution = int(self.options.get("resolution", 256))
         max_eval_frames = int(self.options.get("max_eval_frames", 32))
-        times = payload.get("frame_times") or [i / 25.0 for i in range(len(images))]
+        raw_frames = payload.get("frames") or []
+        times = payload.get("frame_times") or [
+            float(getattr(f, "timestamp", i / 25.0)) for i, f in enumerate(raw_frames)
+        ] or [i / 25.0 for i in range(len(images))]
         faces_per_frame = payload.get("faces")
 
         # Subsample evenly if video has hundreds of frames
@@ -233,6 +389,7 @@ class DeepfakeBenchAdapter(ForensicModelAdapter):
 
         crops_norm: List[np.ndarray] = []
         valid_times: List[float] = []
+        face_boxes: List[Optional[tuple[int, int, int, int]]] = []
         face_hits = 0
         last_faces: Any = None
         for pos, frame_idx in enumerate(idxs):
@@ -247,6 +404,7 @@ class DeepfakeBenchAdapter(ForensicModelAdapter):
                 f_entry = last_faces
             if f_entry:
                 face_hits += 1
+            face_boxes.append(self._extract_face_box(f_entry))
             crop = self._crop_face_roi(image, f_entry, margin=1.30)
             rgb = np.asarray(crop, dtype=np.float32) / 255.0
             resized = cv2.resize(rgb, (resolution, resolution), interpolation=cv2.INTER_LINEAR)
@@ -312,11 +470,18 @@ class DeepfakeBenchAdapter(ForensicModelAdapter):
             for t, s in zip(valid_times, scores)
         ]
 
+        overlay_uri, heatmap_uri, artifacts = self._save_video_visuals(
+            images, idxs, face_boxes, scores, valid_times, seg_scores, ci_low, ci_high, payload
+        )
+
         return {
             "fake_score": fake,
             "localization_score": peak,
             "reliability_score": reliability,
             "confidence": clamp(fake * reliability),
+            "overlay_uri": overlay_uri,
+            "heatmap_uri": heatmap_uri,
+            "artifacts": artifacts,
             "timeline": timeline,
             "metrics": {
                 "native": True,

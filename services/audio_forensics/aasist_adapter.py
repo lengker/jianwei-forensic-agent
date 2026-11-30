@@ -148,17 +148,19 @@ class AASISTAdapter(ForensicModelAdapter):
         nb_samp = int(getattr(self, "_nb_samp", 64600))
         hop = max(1, nb_samp // 2)
         scores: List[float] = []
+        win_times: List[float] = []
+        dur_sec = samples.size / 16000.0
 
         if samples.size < nb_samp:
             # Pad a short clip so the network always sees its expected length.
             padded = np.zeros(nb_samp, dtype=np.float32)
             padded[: samples.size] = samples
             windows = [padded]
+            win_times = [round(dur_sec * 0.5, 3)]
         else:
-            windows = [
-                samples[start: start + nb_samp]
-                for start in range(0, samples.size - nb_samp + 1, hop)
-            ][:32]
+            starts = list(range(0, samples.size - nb_samp + 1, hop))[:32]
+            windows = [samples[start : start + nb_samp] for start in starts]
+            win_times = [round((start + nb_samp * 0.5) / 16000.0, 3) for start in starts]
 
         for chunk in windows:
             tensor = torch.from_numpy(chunk[None, :]).float().to(self.device)
@@ -177,14 +179,46 @@ class AASISTAdapter(ForensicModelAdapter):
         if not scores:
             raise RuntimeError("no audio windows processed")
         fake = float(np.mean(scores))
+        peak = float(np.max(scores))
+        timeline = [
+            {"time": t, "score": round(clamp(s), 4), "peak": round(clamp(s), 4)}
+            for t, s in zip(win_times, scores)
+        ]
+
+        artifacts: List[str] = []
+        heatmap_uri: Optional[str] = None
+        out_dir = payload.get("artifact_dir")
+        if out_dir is not None:
+            from services.audio_forensics.spectrogram import plot_audio_forensics
+
+            stem = payload.get("stem", "primary")
+            heatmap_uri = plot_audio_forensics(
+                samples,
+                16000,
+                Path(out_dir) / f"{stem}_aasist_heatmap.png",
+                window_scores=scores,
+                window_times=win_times,
+                title="AASIST Waveform Spoof Risk & Linear STFT Spectrum",
+                threshold=0.6667,
+            )
+            if heatmap_uri:
+                artifacts.append(heatmap_uri)
+
         return {
             "fake_score": clamp(fake),
+            "localization_score": clamp(peak),
             "reliability_score": 0.85,
             "confidence": clamp(fake * 0.85),
+            "heatmap_uri": heatmap_uri,
+            "artifacts": artifacts,
             "metrics": {
                 "window_scores": [round(s, 6) for s in scores],
                 "mean": round(fake, 6),
+                "peak": round(peak, 6),
                 "window_count": len(scores),
+                "duration_sec": round(dur_sec, 3),
+                "sample_rate": 16000,
+                "timeline": timeline,
                 "native": True,
             },
         }

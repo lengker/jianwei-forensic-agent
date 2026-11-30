@@ -143,7 +143,7 @@ class NPRAdapter(ForensicModelAdapter):
         image = payload.get("image")
         frames = payload.get("frames")
         if frames:
-            return self._predict_on_frames(frames)
+            return self._predict_on_frames(frames, payload)
         if image is None:
             raise ValueError("npr adapter requires 'image' or 'frames'")
         if self.backend == "native" and self._model is not None:
@@ -153,11 +153,17 @@ class NPRAdapter(ForensicModelAdapter):
                 logger.warning("NPR native failed (%s); heuristic fallback", exc)
         return self._predict_heuristic(image, payload)
 
-    def _predict_on_frames(self, frames: List[Any]) -> Dict[str, Any]:
+    def _predict_on_frames(
+        self, frames: List[Any], payload: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         from services.image_forensics.frame_budget import aggregate_frame_scores, select_frames
+        from services.image_forensics.spec_clip_adapter import _save_aigc_visuals_if_requested
 
         indices = select_frames(frames, budget=int(self.options.get("frame_budget", 6)))
         per_frame = []
+        timeline = []
+        peak_img = None
+        peak_score = -1.0
         for index in indices:
             frame = frames[index]
             image = frame.image if hasattr(frame, "image") else frame
@@ -166,19 +172,31 @@ class NPRAdapter(ForensicModelAdapter):
                 if self.backend == "native" and self._model is not None
                 else self._predict_heuristic(image)
             )
+            sc = float(raw.get("fake_score", 0.0))
             per_frame.append(
                 {
-                    "fake_score": float(raw.get("fake_score", 0.0)),
+                    "fake_score": sc,
                     "reliability": float(raw.get("reliability_score", 0.0)),
                 }
             )
+            ts = float(getattr(frame, "timestamp", index / 25.0))
+            timeline.append({"time": round(ts, 3), "score": round(sc, 4), "peak": round(sc, 4)})
+            if sc > peak_score:
+                peak_score = sc
+                peak_img = image
         fake, peak, reliability = aggregate_frame_scores(per_frame)
+        visuals = (
+            _save_aigc_visuals_if_requested(peak_img, self.name, peak, payload)
+            if peak_img is not None
+            else {}
+        )
         return {
             "fake_score": fake,
             "localization_score": peak,
             "reliability_score": reliability,
             "confidence": fake * reliability,
-            "metrics": {"per_frame": per_frame, "n_frames": len(per_frame)},
+            **visuals,
+            "metrics": {"per_frame": per_frame, "timeline": timeline, "n_frames": len(per_frame)},
             "warnings": [],
         }
 

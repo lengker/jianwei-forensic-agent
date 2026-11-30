@@ -265,8 +265,21 @@ export default function HomePage() {
 
   const rppgTool =
     toolByName.rppg || toolByName.pyvhr || toolByName.rppg_toolbox;
-  const audioTool = toolByName.aasist;
+  const aasistTool = toolByName.aasist;
+  const lfccAudioTool = toolByName.lfcc_audio;
+  const audioTool = aasistTool || lfccAudioTool;
   const spectrumTool = toolByName.spectrogram;
+  const deepfakeTool = toolByName.deepfakebench;
+  const videoTemporalTool = toolByName.video_temporal;
+
+  const videoOverlayUri = deepfakeTool?.overlay_uri || null;
+  const videoHeatmapUri = deepfakeTool?.heatmap_uri || null;
+  const audioHeatmapUri =
+    lfccAudioTool?.heatmap_uri ||
+    aasistTool?.heatmap_uri ||
+    (spectrumTool?.artifacts || []).find((u: string) => u.endsWith(".png")) ||
+    null;
+  const audioOverlayUri = lfccAudioTool?.overlay_uri || null;
 
   const maskTool = useMemo(() => {
     for (const name of IMAGE_TOOLS) {
@@ -301,6 +314,12 @@ export default function HomePage() {
   const isVideo =
     result?.media?.modality === "video" || result?.media?.modality === "av";
   const isImage = result?.media?.modality === "image";
+  const isAudio = result?.media?.modality === "audio";
+  const hasAudioChannel =
+    isAudio ||
+    result?.media?.modality === "av" ||
+    !!aasistTool ||
+    !!lfccAudioTool;
 
   const nativeCount = useMemo(() => {
     const models = health?.models || {};
@@ -328,13 +347,26 @@ export default function HomePage() {
     !!result?.tool_results.some((t) => t.tool === "effort");
   const review = result ? reviewGuidance(result) : null;
   const verdictLabel =
-    review?.title ?? (isGeneration
+    review?.title ??
+    (isAudio
+      ? verdict === "manipulated"
+        ? "发现语音合成 / 伪造迹象"
+        : "未发现明确的语音伪造迹象"
+      : isVideo
         ? verdict === "manipulated"
-          ? "发现 AI 生成迹象"
-          : "未发现明确的 AI 生成迹象"
-        : verdict === "manipulated"
-          ? "发现修改痕迹"
-          : "未发现明确的修改痕迹");
+          ? isGeneration
+            ? "发现 AI 生成视频迹象"
+            : "发现视频深度伪造迹象"
+          : isGeneration
+            ? "未发现明确的 AI 生成视频迹象"
+            : "未发现明确的视频伪造迹象"
+        : isGeneration
+          ? verdict === "manipulated"
+            ? "发现 AI 生成迹象"
+            : "未发现明确的 AI 生成迹象"
+          : verdict === "manipulated"
+            ? "发现修改痕迹"
+            : "未发现明确的修改痕迹");
   const failedTools = (result?.tool_results || []).filter(
     (t) => t.status !== "ok",
   ).length;
@@ -965,9 +997,8 @@ export default function HomePage() {
                 <ul>
                   <li>优先上传原始文件，避免截图与重复压缩。</li>
                   <li>选择与检验目的对应的分析模式。</li>
-                  <li>结合可疑区域和证据链复核结果。</li>
+                  <li>结合可疑区域、帧级曲线与声学频谱复核结果。</li>
                 </ul>
-                <p>视频、音频通道仍在验证中，当前仅输出“无法判定”。</p>
               </section>
             </aside>
           </div>
@@ -1058,7 +1089,9 @@ export default function HomePage() {
                     <span className="sep">|</span>
                     <code>ID: {result.job_id.slice(0, 16)}</code>
                     <span className="sep">|</span>
-                    {result.media?.width}×{result.media?.height}
+                    {isAudio
+                      ? `${result.media?.audio_sample_rate || 16000} Hz`
+                      : `${result.media?.width}×${result.media?.height}`}
                     {result.media?.duration_sec
                       ? ` · ${result.media.duration_sec.toFixed(2)}s`
                       : ""}
@@ -1071,9 +1104,15 @@ export default function HomePage() {
                   <div className="wb-result-explanation">
                     <h2>{verdictLabel}</h2>
                     <p>
-                      {isGeneration
-                        ? "本次检查图像是否有 AI 生成迹象，不等于检查所有局部修图。"
-                        : "本次检查内容是否被局部修改或伪造，不等于判断是否由 AI 生成。"}
+                      {isAudio
+                        ? "本次通过原始波形图注意力（AASIST）与线性频谱相位网络（LFCC-Phase）联合检验音频是否存在 AI 合成或声纹克隆迹象。"
+                        : isVideo
+                          ? isGeneration
+                            ? "本次对视频抽样关键帧执行多通道 AI 生成伪影检测，评估整段画面的合成特征。"
+                            : `本次通过人脸深度伪造空间检测、时序频空序列网络与生理信号联合检验视频伪造痕迹${result.media?.modality === "av" ? "，并同步对伴随音轨执行声学鉴伪" : ""}。`
+                          : isGeneration
+                            ? "本次检查图像是否有 AI 生成迹象，不等于检查所有局部修图。"
+                            : "本次检查内容是否被局部修改或伪造，不等于判断是否由 AI 生成。"}
                     </p>
                     <p>
                       {review?.explanation ?? "请结合原始文件与来源，核实本次自动检测的发现。"}
@@ -1261,28 +1300,131 @@ export default function HomePage() {
 
                     {tab === "overview" && (
                       <div className="section">
-                        {isVideo && objectUrl && (
+                        {isVideo && (
                           <div style={{ marginBottom: 16 }}>
-                            <div className="media-caption">
-                              <span>原始视频检材画面</span>
-                              {heatmapTool && (
-                                <a
-                                  href={artifactUrl(heatmapTool.heatmap_uri)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  查看时序热力图 ↗
-                                </a>
-                              )}
-                            </div>
-                            <VideoPlayer
-                              src={objectUrl}
-                              poster={
-                                heatmapTool?.heatmap_uri
-                                  ? artifactUrl(heatmapTool.heatmap_uri)
+                            <div
+                              className={
+                                videoOverlayUri || videoHeatmapUri
+                                  ? "media-split"
                                   : undefined
                               }
-                            />
+                            >
+                              {objectUrl && (
+                                <div>
+                                  <div className="media-caption">
+                                    <span>
+                                      原始视频检材画面
+                                      {result.media?.modality === "av"
+                                        ? " · 音视频联合取证"
+                                        : ""}
+                                    </span>
+                                    {(videoHeatmapUri || heatmapTool?.heatmap_uri) && (
+                                      <a
+                                        href={artifactUrl(
+                                          (videoHeatmapUri ||
+                                            heatmapTool?.heatmap_uri) as string,
+                                        )}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        查看帧级风险曲线 ↗
+                                      </a>
+                                    )}
+                                  </div>
+                                  <VideoPlayer src={objectUrl} />
+                                </div>
+                              )}
+                              {(videoOverlayUri || videoHeatmapUri) && (
+                                <div>
+                                  <div className="media-caption">
+                                    <span>
+                                      {videoOverlayUri
+                                        ? "可疑人脸关键帧定位 · 风险标注"
+                                        : "视频帧级风险分布与 95% 置信区间"}
+                                    </span>
+                                    <a
+                                      href={artifactUrl(
+                                        (videoOverlayUri || videoHeatmapUri) as string,
+                                      )}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      查看原尺寸 ↗
+                                    </a>
+                                  </div>
+                                  <div className="media-box">
+                                    <img
+                                      src={artifactUrl(
+                                        (videoOverlayUri || videoHeatmapUri) as string,
+                                      )}
+                                      alt="视频人脸伪造关键帧定位图"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {((videoOverlayUri && videoHeatmapUri) ||
+                              audioHeatmapUri) && (
+                              <div
+                                className={
+                                  videoOverlayUri &&
+                                  videoHeatmapUri &&
+                                  audioHeatmapUri
+                                    ? "media-split"
+                                    : undefined
+                                }
+                                style={{ marginTop: 16 }}
+                              >
+                                {videoOverlayUri && videoHeatmapUri && (
+                                  <div>
+                                    <div className="media-caption">
+                                      <span>
+                                        帧级伪造风险曲线与 95% 置信区间
+                                        {videoTemporalTool
+                                          ? " · 时序协同"
+                                          : ""}
+                                      </span>
+                                      <a
+                                        href={artifactUrl(videoHeatmapUri)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        查看原尺寸 ↗
+                                      </a>
+                                    </div>
+                                    <div className="media-box">
+                                      <img
+                                        src={artifactUrl(videoHeatmapUri)}
+                                        alt="视频帧级风险与置信区间图"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                                {audioHeatmapUri && (
+                                  <div>
+                                    <div className="media-caption">
+                                      <span>
+                                        伴随音轨波形与线性 STFT 频谱异常（0–8 kHz）
+                                      </span>
+                                      <a
+                                        href={artifactUrl(audioHeatmapUri)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        查看原尺寸 ↗
+                                      </a>
+                                    </div>
+                                    <div className="media-box">
+                                      <img
+                                        src={artifactUrl(audioHeatmapUri)}
+                                        alt="伴随音轨频谱鉴伪图"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
 
@@ -1422,11 +1564,94 @@ export default function HomePage() {
                           )}
 
                         {!isVideo && !isImage && (
-                          <div className="empty">
-                            <span className="ico">
-                              <Icon name="audio" size={20} />
-                            </span>
-                            音频检材，请在下方查看频谱分析图表
+                          <div>
+                            {objectUrl && (
+                              <div className="wb-audio-player">
+                                <div className="wb-audio-player-meta">
+                                  <span className="wb-audio-player-title">
+                                    <Icon name="audio" size={16} />
+                                    {result.media?.filename || "音频检材"}
+                                  </span>
+                                  <span className="wb-audio-player-chips">
+                                    {result.media?.duration_sec ? (
+                                      <span>
+                                        时长 {result.media.duration_sec.toFixed(2)}s
+                                      </span>
+                                    ) : null}
+                                    {result.media?.audio_sample_rate ? (
+                                      <span>
+                                        {result.media.audio_sample_rate} Hz
+                                      </span>
+                                    ) : null}
+                                    {result.media?.audio_channels ? (
+                                      <span>
+                                        {result.media.audio_channels} 声道
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                </div>
+                                <audio
+                                  controls
+                                  src={objectUrl}
+                                  preload="metadata"
+                                />
+                              </div>
+                            )}
+                            {(audioHeatmapUri || audioOverlayUri) ? (
+                              <div className="media-split">
+                                {audioHeatmapUri && (
+                                  <div>
+                                    <div className="media-caption">
+                                      <span>
+                                        语音波形风险与线性 STFT 频谱图（0–8 kHz）
+                                      </span>
+                                      <a
+                                        href={artifactUrl(audioHeatmapUri)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        查看原尺寸 ↗
+                                      </a>
+                                    </div>
+                                    <div className="media-box">
+                                      <img
+                                        src={artifactUrl(audioHeatmapUri)}
+                                        alt="语音波形与线性 STFT 频谱图"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                                {audioOverlayUri && (
+                                  <div>
+                                    <div className="media-caption">
+                                      <span>
+                                        频谱时序差分与相位群时延残差图（LFCC-Phase）
+                                      </span>
+                                      <a
+                                        href={artifactUrl(audioOverlayUri)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        查看原尺寸 ↗
+                                      </a>
+                                    </div>
+                                    <div className="media-box">
+                                      <img
+                                        src={artifactUrl(audioOverlayUri)}
+                                        alt="相位群时延残差图"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="empty">
+                                <span className="ico">
+                                  <Icon name="audio" size={20} />
+                                </span>
+                                请在下方查看音频分段风险曲线与声学指标
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1610,7 +1835,7 @@ export default function HomePage() {
                     )}
                   </div>
 
-                  {/* 视频帧级时序分析 */}
+                  {/* 音视频帧级/分段时序分析 */}
                   {result.timeline.length > 0 && (
                     <div className="sheet">
                       <div className="section-head">
@@ -1621,10 +1846,12 @@ export default function HomePage() {
                           style={{ color: "var(--signal)" }}
                         />
                         <h3 className="section-title">
-                          视频逐帧伪造风险时序图
+                          {isAudio
+                            ? "音频分段伪造风险时序图"
+                            : "音视频帧级/分段伪造风险时序图"}
                         </h3>
                         <span className="section-aside">
-                          {result.timeline.length} 抽样帧分析
+                          {result.timeline.length} 个时间点分析
                         </span>
                       </div>
                       <div className="section">
@@ -1696,7 +1923,7 @@ export default function HomePage() {
                   )}
 
                   {/* 音频伪造分析 */}
-                  {audioTool && (
+                  {hasAudioChannel && audioTool && (
                     <div className="sheet">
                       <div className="section-head">
                         <span className="section-mark amber" />
@@ -1706,28 +1933,67 @@ export default function HomePage() {
                           style={{ color: "var(--amber)" }}
                         />
                         <h3 className="section-title">
-                          语音合成与声学特征鉴伪
+                          语音合成与声学特征鉴伪（双通道交叉验证）
                         </h3>
-                        <span className="section-aside">{audioTool.tool}</span>
+                        <span className="section-aside">
+                          {[aasistTool?.tool, lfccAudioTool?.tool]
+                            .filter(Boolean)
+                            .join(" + ")}
+                        </span>
                       </div>
                       <div className="section">
                         <div
                           className="readout-row"
                           style={{ borderTop: "none", marginBottom: 12 }}
                         >
-                          <div className="readout">
-                            <div className="readout-label">音频伪造嫌疑度</div>
-                            <div className="readout-value sm amber">
-                              {audioTool.fake_score.toFixed(3)}
+                          {aasistTool && (
+                            <div className="readout">
+                              <div className="readout-label">
+                                原始波形鉴伪 (AASIST)
+                              </div>
+                              <div className="readout-value sm amber">
+                                {Math.round(aasistTool.fake_score * 100)}%
+                              </div>
+                              <div className="readout-sub">
+                                峰值{" "}
+                                {Math.round(
+                                  (aasistTool.metrics?.peak ??
+                                    aasistTool.fake_score) * 100,
+                                )}
+                                % · 可信度{" "}
+                                {aasistTool.reliability_score.toFixed(2)}
+                              </div>
                             </div>
-                            <div className="readout-sub">0–1 合成嫌疑</div>
-                          </div>
-                          <div className="readout">
-                            <div className="readout-label">声学可信度</div>
-                            <div className="readout-value sm teal">
-                              {audioTool.reliability_score.toFixed(2)}
+                          )}
+                          {lfccAudioTool && (
+                            <div className="readout">
+                              <div className="readout-label">
+                                线性频谱相位 (LFCC-Phase)
+                              </div>
+                              <div className="readout-value sm teal">
+                                {Math.round(lfccAudioTool.fake_score * 100)}%
+                              </div>
+                              <div className="readout-sub">
+                                峰值{" "}
+                                {Math.round(
+                                  (lfccAudioTool.metrics?.peak ??
+                                    lfccAudioTool.fake_score) * 100,
+                                )}
+                                % · 可信度{" "}
+                                {lfccAudioTool.reliability_score.toFixed(2)}
+                              </div>
                             </div>
-                            <div className="readout-sub">0–1</div>
+                          )}
+                          <div className="readout">
+                            <div className="readout-label">分析滑窗数</div>
+                            <div className="readout-value sm">
+                              {lfccAudioTool?.metrics?.window_count ??
+                                aasistTool?.metrics?.window_count ??
+                                "—"}
+                            </div>
+                            <div className="readout-sub">
+                              16 kHz 多相抗混叠采样
+                            </div>
                           </div>
                         </div>
                         <FrequencySpectrum
@@ -1769,10 +2035,13 @@ export default function HomePage() {
                       </span>
                     </div>
                     <div className="kv">
-                      <span className="kv-key">分辨率 / 帧率</span>
+                      <span className="kv-key">
+                        {isAudio ? "采样率 / 声道" : "分辨率 / 帧率"}
+                      </span>
                       <span className="kv-value">
-                        {result.media?.width}×{result.media?.height}
-                        {result.media?.fps ? ` · ${result.media.fps}fps` : ""}
+                        {isAudio
+                          ? `${result.media?.audio_sample_rate || 16000} Hz${result.media?.audio_channels ? ` · ${result.media.audio_channels} 声道` : ""}${result.media?.duration_sec ? ` · ${result.media.duration_sec.toFixed(2)}s` : ""}`
+                          : `${result.media?.width}×${result.media?.height}${result.media?.fps ? ` · ${result.media.fps}fps` : ""}`}
                       </span>
                     </div>
                     <div className="kv">

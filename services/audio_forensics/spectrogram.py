@@ -232,3 +232,177 @@ def segment_energy_profile(
             }
         )
     return profile
+
+
+def plot_audio_forensics(
+    samples: np.ndarray,
+    sample_rate: int,
+    out_path: Path,
+    *,
+    window_scores: Optional[List[float]] = None,
+    window_times: Optional[List[float]] = None,
+    title: str = "Waveform & Linear STFT Spectrum (0–8 kHz)",
+    threshold: float = 0.58,
+) -> Optional[str]:
+    """Render waveform + window spoof risk + linear 0–8 kHz STFT spectrogram."""
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception as exc:
+        logger.warning("plot_audio_forensics: matplotlib unavailable (%s)", exc)
+        return None
+
+    sig = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if sig.size < 64:
+        return None
+    sr = max(1, int(sample_rate))
+    dur = sig.size / float(sr)
+
+    # Linear-scale STFT (preserves 4–8 kHz neural vocoder artefacts)
+    n_fft = 512
+    hop = 160
+    win = np.hanning(n_fft).astype(np.float32)
+    padded = sig if sig.size >= n_fft else np.pad(sig, (0, n_fft - sig.size))
+    n_frames = max(1, 1 + (padded.size - n_fft) // hop)
+    spec = np.empty((n_fft // 2 + 1, n_frames), dtype=np.float32)
+    for i in range(n_frames):
+        seg = padded[i * hop : i * hop + n_fft] * win
+        spec[:, i] = np.abs(np.fft.rfft(seg))
+    spec_db = 20.0 * np.log10(spec + 1e-6)
+    vmax = float(np.percentile(spec_db, 99.5))
+    vmin = max(vmax - 72.0, float(np.percentile(spec_db, 5.0)))
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, (ax_w, ax_s) = plt.subplots(
+        2, 1, figsize=(10.4, 5.2), gridspec_kw={"height_ratios": [1.0, 1.85]}, sharex=True
+    )
+    fig.patch.set_facecolor("#ffffff")
+
+    # Downsample waveform cleanly for sharp plotting
+    max_pts = 4000
+    step = max(1, sig.size // max_pts)
+    t_wave = np.arange(0, sig.size, step, dtype=np.float32) / float(sr)
+    y_wave = sig[::step]
+    ax_w.set_facecolor("#f8fafd")
+    ax_w.plot(t_wave, y_wave, color="#2859e8", linewidth=0.75, alpha=0.88)
+    ax_w.set_ylim(-1.05, 1.05)
+    ax_w.set_ylabel("Amp", fontsize=9, color="#475b75")
+    ax_w.set_title(title, fontsize=11, fontweight="semibold", color="#182c47", pad=8)
+    ax_w.grid(color="#e2eaf4", linewidth=0.6)
+
+    if window_scores and window_times and len(window_scores) == len(window_times):
+        ax_r = ax_w.twinx()
+        ax_r.plot(
+            window_times,
+            window_scores,
+            color="#dc3545",
+            linewidth=1.8,
+            marker="o",
+            markersize=3.5,
+            label="Spoof Risk",
+        )
+        ax_r.axhline(threshold, color="#f59e0b", linestyle="--", linewidth=1.0, alpha=0.8)
+        ax_r.set_ylim(-0.04, 1.06)
+        ax_r.set_ylabel("Risk", fontsize=9, color="#c74146")
+        ax_r.tick_params(axis="y", colors="#c74146", labelsize=8)
+        half_w = (window_times[1] - window_times[0]) * 0.5 if len(window_times) > 1 else dur * 0.5
+        for wt, ws in zip(window_times, window_scores):
+            if ws >= threshold:
+                ax_w.axvspan(max(0.0, wt - half_w), min(dur, wt + half_w), color="#ef4444", alpha=0.14)
+
+    ax_s.imshow(
+        spec_db,
+        aspect="auto",
+        origin="lower",
+        extent=[0.0, max(dur, 0.05), 0.0, sr / 2000.0],
+        cmap="magma",
+        vmin=vmin,
+        vmax=vmax,
+    )
+    ax_s.set_ylabel("Freq (kHz)", fontsize=9, color="#475b75")
+    ax_s.set_xlabel("Time (s)", fontsize=9, color="#475b75")
+    for ax in (ax_w, ax_s):
+        ax.tick_params(labelsize=8.5, colors="#475b75")
+        for spine in ax.spines.values():
+            spine.set_color("#d7e1ef")
+
+    fig.tight_layout()
+    fig.savefig(str(out_path), dpi=130)
+    plt.close(fig)
+    from services.core.utils import artifact_uri
+
+    return artifact_uri(out_path)
+
+
+def plot_phase_residual_map(
+    samples: np.ndarray,
+    sample_rate: int,
+    out_path: Path,
+    *,
+    title: str = "LFCC Spectral Delta & Phase Group-Delay Residual",
+) -> Optional[str]:
+    """Render temporal spectral delta + frequency-axis phase group-delay residual."""
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception as exc:
+        logger.warning("plot_phase_residual_map: matplotlib unavailable (%s)", exc)
+        return None
+
+    sig = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if sig.size < 64:
+        return None
+    sr = max(1, int(sample_rate))
+    dur = sig.size / float(sr)
+
+    n_fft = 512
+    hop = 160
+    win = np.hanning(n_fft).astype(np.float32)
+    padded = sig if sig.size >= n_fft else np.pad(sig, (0, n_fft - sig.size))
+    n_frames = max(2, 1 + (padded.size - n_fft) // hop)
+    stft = np.empty((n_fft // 2, n_frames), dtype=np.complex64)
+    for i in range(n_frames):
+        start = min(i * hop, max(0, padded.size - n_fft))
+        seg = padded[start : start + n_fft] * win
+        stft[:, i] = np.fft.rfft(seg)[: n_fft // 2]
+
+    log_mag = np.log(np.abs(stft) + 1e-6)
+    log_norm = (log_mag - log_mag.mean()) / (log_mag.std() + 1e-5)
+    delta_t = np.diff(log_norm, axis=1, prepend=log_norm[:, :1])
+
+    phase = np.angle(stft)
+    dphi = np.diff(phase, axis=0, prepend=phase[:1, :])
+    gd = np.arctan2(np.sin(dphi), np.cos(dphi)) / np.pi
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10.4, 5.2), sharex=True)
+    fig.patch.set_facecolor("#ffffff")
+    extent = [0.0, max(dur, 0.05), 0.0, sr / 2000.0]
+
+    ax1.imshow(delta_t, aspect="auto", origin="lower", extent=extent, cmap="RdBu_r", vmin=-2.2, vmax=2.2)
+    ax1.set_title(title, fontsize=11, fontweight="semibold", color="#182c47", pad=8)
+    ax1.set_ylabel("Delta (kHz)", fontsize=9, color="#475b75")
+
+    ax2.imshow(gd, aspect="auto", origin="lower", extent=extent, cmap="twilight", vmin=-1.0, vmax=1.0)
+    ax2.set_ylabel("Phase GD (kHz)", fontsize=9, color="#475b75")
+    ax2.set_xlabel("Time (s)", fontsize=9, color="#475b75")
+
+    for ax in (ax1, ax2):
+        ax.tick_params(labelsize=8.5, colors="#475b75")
+        for spine in ax.spines.values():
+            spine.set_color("#d7e1ef")
+
+    fig.tight_layout()
+    fig.savefig(str(out_path), dpi=130)
+    plt.close(fig)
+    from services.core.utils import artifact_uri
+
+    return artifact_uri(out_path)
