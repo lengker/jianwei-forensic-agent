@@ -663,6 +663,9 @@ class ForensicAgent:
                 f"「{label}」认为伪造嫌疑{suspicion_phrase(result.fake_score)}；"
                 f"结果可信度约 {int(round(result.reliability_score * 100))}%。"
             )
+            stylized_note = str((result.metrics or {}).get("stylized_note") or "").strip()
+            if stylized_note:
+                description += f" {stylized_note}。"
             if result.localization_score >= 0.55 and result.tool != "effort":
                 # "标出了可疑区域" alone reads as "the whole image is 99 %
                 # suspicious". What the map actually says is "there is a small,

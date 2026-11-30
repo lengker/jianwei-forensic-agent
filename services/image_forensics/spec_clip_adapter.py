@@ -359,20 +359,39 @@ class SpecCLIPAdapter(ForensicModelAdapter):
 
         fake = clamp(float(probs.mean()))
         peak = clamp(float(probs.max()))
-        vis = _save_aigc_visuals_if_requested(image, fake, payload, default_stem="spec_clip", include_fft=True)
+        from services.image_forensics.stylized_aigc import analyze_stylized_aigc
+
+        stylized = analyze_stylized_aigc(image, clip_model, self.device)
+        if stylized.get("triggered"):
+            s_score = float(stylized["score"])
+            fake = max(fake, s_score)
+            peak = max(peak, s_score)
+
+        vis = _save_aigc_visuals_if_requested(
+            image,
+            fake,
+            payload,
+            default_stem="spec_clip",
+            include_fft=True,
+            stylized_mode=str(stylized.get("mode") or "none"),
+        )
+        metrics: Dict[str, Any] = {
+            "spec_clip_prob": round(float(probs.mean()), 6),
+            "spec_clip_peak": round(peak, 6),
+            "n_views": int(len(crops)),
+            "backbone": "clip-vit-l14-multilayer+fft+npr+stylized",
+            "native": True,
+        }
+        if stylized.get("triggered"):
+            metrics["stylized_aigc"] = stylized
+            metrics["stylized_note"] = stylized.get("note") or ""
         return {
             "fake_score": fake,
             "localization_score": peak,
             "reliability_score": 0.91,
             "confidence": fake * 0.91,
             **vis,
-            "metrics": {
-                "spec_clip_prob": round(fake, 6),
-                "spec_clip_peak": round(peak, 6),
-                "n_views": int(len(crops)),
-                "backbone": "clip-vit-l14-multilayer+fft+npr",
-                "native": True,
-            },
+            "metrics": metrics,
             "warnings": [],
         }
 
@@ -404,6 +423,7 @@ def _save_aigc_visuals_if_requested(
     *,
     default_stem: str = "spec_clip",
     include_fft: bool = False,
+    stylized_mode: str = "none",
 ) -> Dict[str, Any]:
     """Persist spatial NPR-spectral anomaly overlay/heatmap + optional 2D-FFT spectrum card."""
     out_dir = (payload or {}).get("artifact_dir")
@@ -438,6 +458,15 @@ def _save_aigc_visuals_if_requested(
         combined = 0.65 * (local_npr / (float(np.percentile(local_npr, 98)) + 1e-5)) + 0.35 * (
             local_lap / (float(np.percentile(local_lap, 98)) + 1e-5)
         )
+        if stylized_mode == "pseudo_pixel_ai":
+            # Highlight diffused multi-pixel transition halos (mixels) around pseudo-pixel blocks
+            gx = np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3))
+            gy = np.abs(cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
+            grad = np.sqrt(gx * gx + gy * gy)
+            soft_band = np.where((grad > 0.03) & (grad < 0.25), grad, 0.0).astype(np.float32)
+            local_soft = cv2.GaussianBlur(soft_band, (k_win, k_win), 0)
+            soft_norm = local_soft / (float(np.percentile(local_soft, 97)) + 1e-5)
+            combined = 0.45 * combined + 0.55 * np.clip(soft_norm, 0.0, 1.0)
         combined = np.clip(combined, 0.0, 1.0)
         # Scale peak intensity softly with model suspicion score
         scale_gain = 0.22 + 0.78 * clamp(float(fake_score))

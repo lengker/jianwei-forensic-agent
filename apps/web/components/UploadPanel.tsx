@@ -167,19 +167,6 @@ export function UploadPanel({
   const [loadingSample, setLoadingSample] = useState(false);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  useEffect(() => {
-    if (!busy) {
-      setElapsedSec(0);
-      return;
-    }
-    const startedAt = Date.now();
-    setElapsedSec(0);
-    const timer = window.setInterval(() => {
-      setElapsedSec(Math.max(1, Math.floor((Date.now() - startedAt) / 1000)));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [busy]);
   useEffect(() => {
     if (!file || !file.type.startsWith("image/")) {
       setPreview(null);
@@ -245,15 +232,8 @@ export function UploadPanel({
 
   const canAnalyze = !!file && !busy && !loadingSample;
   const progressPct = Math.max(2, Math.min(100, Math.round(progress * 100)));
-  const stageCaption =
-    statusText ||
-    (elapsedSec >= 6
-      ? "正在加载检测模型权重（首次加载约需 15–40s）…"
-      : "正在初始化取证调度器…");
-  const coldLoadHint =
-    elapsedSec >= 6 && progressPct < 40
-      ? "首次加载大模型权重时后台正在安全初始化，并非卡顿"
-      : "实时进度与证据流同步更新中";
+  const stageCaption = statusText || "正在初始化取证调度器与检测模型…";
+  const coldLoadHint = "后台检测引擎持续运行中，进度与证据流实时同步";
 
   return (
     <div className="sheet wb-upload">
@@ -429,7 +409,7 @@ export function UploadPanel({
                   )}
                 </p>
                 <div className="upload-formats">
-                  {busy ? `已用时 ${elapsedSec}s · ${coldLoadHint}` : FORMATS[tab]}
+                  {busy ? coldLoadHint : FORMATS[tab]}
                 </div>
                 {busy && (
                   <div className="wb-drop-progress" aria-hidden="true">
@@ -522,7 +502,7 @@ export function UploadPanel({
                   className={busy ? "wb-spin" : undefined}
                 />
                 {busy
-                  ? `正在鉴定分析 · ${progressPct}%（已耗时 ${elapsedSec}s）`
+                  ? `正在鉴定分析 · ${progressPct}%`
                   : batchFiles.length > 0
                     ? `批量送检 ${batchFiles.length} 个文件`
                     : mode === "auto"
@@ -568,7 +548,7 @@ export function UploadPanel({
                     <span title={stageCaption}>{stageCaption}</span>
                   </span>
                   <span className="wb-inline-progress-meta">
-                    {progressPct}% · {elapsedSec}s
+                    {progressPct}%
                   </span>
                 </div>
                 <div className="progress-track">

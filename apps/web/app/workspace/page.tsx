@@ -1095,8 +1095,6 @@ export default function HomePage() {
                     {result.media?.duration_sec
                       ? ` · ${result.media.duration_sec.toFixed(2)}s`
                       : ""}
-                    <span className="sep">|</span>
-                    耗时 {result.duration_ms} ms
                   </div>
                 </div>
 
@@ -1667,7 +1665,6 @@ export default function HomePage() {
                               <th>伪造嫌疑</th>
                               <th>结果可信度</th>
                               <th>参考比重</th>
-                              <th>推理耗时</th>
                               <th>生成产物</th>
                             </tr>
                           </thead>
@@ -1751,9 +1748,6 @@ export default function HomePage() {
                                           参考系数 {contribution.trust}
                                         </div>
                                       )}
-                                  </td>
-                                  <td className="tool-num">
-                                    {(tool.latency_ms / 1000).toFixed(1)}s
                                   </td>
                                   <td>
                                     {tool.artifacts.length > 0 ? (

@@ -168,17 +168,29 @@ class UnivFDAdapter(ForensicModelAdapter):
         tensor = self._preprocess(image).to(self.device)
         with torch.inference_mode():
             logit = self._model(tensor).reshape(-1)[0]
-            fake = clamp(float(torch.sigmoid(logit).item()))
+            raw_prob = clamp(float(torch.sigmoid(logit).item()))
+        fake = raw_prob
+
+        from services.image_forensics.stylized_aigc import analyze_stylized_aigc
+
+        stylized = analyze_stylized_aigc(image, self._model.model, self.device)
+        if stylized.get("triggered"):
+            fake = max(fake, clamp(float(stylized["score"]) * 0.94))
+
+        metrics: Dict[str, Any] = {
+            "univfd_fake_prob": round(raw_prob, 6),
+            "checkpoint": "aigibench",
+            "backbone": "clip-vit-l14",
+        }
+        if stylized.get("triggered"):
+            metrics["stylized_aigc"] = stylized
+            metrics["stylized_note"] = stylized.get("note") or ""
         return {
             "fake_score": fake,
             "localization_score": fake,
             "reliability_score": 0.9,
             "confidence": fake * 0.9,
-            "metrics": {
-                "univfd_fake_prob": round(fake, 6),
-                "checkpoint": "aigibench",
-                "backbone": "clip-vit-l14",
-            },
+            "metrics": metrics,
             "warnings": [],
         }
 
