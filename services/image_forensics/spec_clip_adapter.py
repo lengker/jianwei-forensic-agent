@@ -244,10 +244,10 @@ class SpecCLIPAdapter(ForensicModelAdapter):
             raise ValueError("spec_clip adapter requires 'image' or 'frames'")
         if self.backend == "native" and self._model is not None:
             try:
-                return self._predict_native(image)
+                return self._predict_native(image, payload)
             except Exception as exc:
                 logger.warning("SpecCLIP native failed (%s); falling back to heuristic", exc)
-        return self._predict_heuristic(image)
+        return self._predict_heuristic(image, payload)
 
     def _predict_on_frames(self, frames: List[Any]) -> Dict[str, Any]:
         from services.image_forensics.frame_budget import aggregate_frame_scores, select_frames
@@ -319,7 +319,7 @@ class SpecCLIPAdapter(ForensicModelAdapter):
                 crops.append(best_q)
         return crops
 
-    def _predict_native(self, image: np.ndarray) -> Dict[str, Any]:
+    def _predict_native(self, image: np.ndarray, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         crops = self._prepare_crops(image, multi_crop=bool(self.options.get("multi_crop", True)))
         arr = np.stack([c.astype(np.float32) / 255.0 for c in crops], axis=0)  # (N, 224, 224, 3)
         raw_01 = torch.from_numpy(arr.transpose(0, 3, 1, 2)).to(self.device)
@@ -337,11 +337,13 @@ class SpecCLIPAdapter(ForensicModelAdapter):
 
         fake = clamp(float(probs.mean()))
         peak = clamp(float(probs.max()))
+        vis = _save_aigc_visuals_if_requested(image, fake, payload, default_stem="spec_clip", include_fft=True)
         return {
             "fake_score": fake,
             "localization_score": peak,
             "reliability_score": 0.91,
             "confidence": fake * 0.91,
+            **vis,
             "metrics": {
                 "spec_clip_prob": round(fake, 6),
                 "spec_clip_peak": round(peak, 6),
@@ -352,7 +354,7 @@ class SpecCLIPAdapter(ForensicModelAdapter):
             "warnings": [],
         }
 
-    def _predict_heuristic(self, image: np.ndarray) -> Dict[str, Any]:
+    def _predict_heuristic(self, image: np.ndarray, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         self._fell_back_this_call = True
         rgb = np.asarray(image, dtype=np.float32)
         gray = rgb.mean(axis=2) if rgb.ndim == 3 else rgb
@@ -361,11 +363,91 @@ class SpecCLIPAdapter(ForensicModelAdapter):
         hi = float(spec[0:48, :].mean() + spec[-48:, :].mean())
         lo = float(spec[96:128, 96:128].mean()) + 1e-6
         fake = clamp((hi / lo - 0.05) / 0.25)
+        vis = _save_aigc_visuals_if_requested(image, fake, payload, default_stem="spec_clip", include_fft=True)
         return {
             "fake_score": fake,
             "localization_score": fake,
             "reliability_score": 0.30,
             "confidence": fake * 0.30,
+            **vis,
             "metrics": {"native": False},
             "warnings": ["SpecCLIP weights unavailable; using spectral heuristic"],
         }
+
+
+def _save_aigc_visuals_if_requested(
+    image: np.ndarray,
+    fake_score: float,
+    payload: Optional[Dict[str, Any]],
+    *,
+    default_stem: str = "spec_clip",
+    include_fft: bool = False,
+) -> Dict[str, Any]:
+    """Persist spatial NPR-spectral anomaly overlay/heatmap + optional 2D-FFT spectrum card."""
+    out_dir = (payload or {}).get("artifact_dir")
+    if out_dir is None:
+        return {}
+    try:
+        from services.core.utils import artifact_uri, imwrite
+        from services.image_forensics.mask_processor import save_mask_artifacts
+
+        rgb = np.asarray(image)
+        if rgb.ndim == 2:
+            rgb = np.stack([rgb] * 3, axis=-1)
+        if rgb.shape[2] == 4:
+            rgb = rgb[:, :, :3]
+        if rgb.dtype != np.uint8:
+            rgb = np.clip(rgb * 255.0 if float(rgb.max()) <= 1.5 else rgb, 0, 255).astype(np.uint8)
+        h, w = rgb.shape[:2]
+
+        # Multi-scale Neighboring Pixel Relationship (NPR) + local high-frequency flatness anomaly
+        f_img = rgb.astype(np.float32) / 255.0
+        down = cv2.resize(f_img, (max(16, w // 2), max(16, h // 2)), interpolation=cv2.INTER_NEAREST)
+        up = cv2.resize(down, (w, h), interpolation=cv2.INTER_NEAREST)
+        npr_mag = np.mean(np.abs(f_img - up), axis=2)
+
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+        lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
+        k_win = max(15, (min(h, w) // 12) | 1)
+        local_npr = cv2.GaussianBlur(npr_mag, (k_win, k_win), 0)
+        local_lap = cv2.GaussianBlur(lap, (k_win, k_win), 0)
+
+        # Normalize locally while weighting by calibrated-like severity so genuine stays calm
+        combined = 0.65 * (local_npr / (float(np.percentile(local_npr, 98)) + 1e-5)) + 0.35 * (
+            local_lap / (float(np.percentile(local_lap, 98)) + 1e-5)
+        )
+        combined = np.clip(combined, 0.0, 1.0)
+        # Scale peak intensity softly with model suspicion score
+        scale_gain = 0.22 + 0.78 * clamp(float(fake_score))
+        spatial_map = np.clip(combined * scale_gain, 0.0, 1.0).astype(np.float32)
+
+        stem = str((payload or {}).get("stem") or default_stem)
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        uris = save_mask_artifacts(spatial_map, Path(out_dir), stem, image=bgr)
+        artifacts = list(uris.values())
+
+        if include_fft:
+            # 2D Centered Log-Magnitude Power Spectrum (420x420 crisp diagnostic view)
+            g_win = cv2.resize(gray - float(gray.mean()), (320, 320), interpolation=cv2.INTER_AREA)
+            hann = np.outer(np.hanning(320), np.hanning(320)).astype(np.float32)
+            fft_mag = np.log1p(np.abs(np.fft.fftshift(np.fft.fft2(g_win * hann))))
+            lo_p, hi_p = float(np.percentile(fft_mag, 5)), float(np.percentile(fft_mag, 99.5))
+            spec_norm = np.clip((fft_mag - lo_p) / max(1e-5, hi_p - lo_p), 0.0, 1.0)
+            spec_color = cv2.applyColorMap((spec_norm * 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
+            # Subtle Nyquist guide rings for readability
+            for rad, col in ((53, (215, 225, 240)), (106, (215, 225, 240)), (150, (235, 190, 140))):
+                cv2.circle(spec_color, (160, 160), rad, col, 1, lineType=cv2.LINE_AA)
+            cv2.line(spec_color, (0, 160), (320, 160), (180, 195, 215), 1)
+            cv2.line(spec_color, (160, 0), (160, 320), (180, 195, 215), 1)
+            fft_path = Path(out_dir) / f"{stem}_fft2d.png"
+            imwrite(fft_path, spec_color)
+            artifacts.append(artifact_uri(fft_path))
+
+        return {
+            "mask_uri": uris.get("mask_uri"),
+            "heatmap_uri": uris.get("heatmap_uri"),
+            "overlay_uri": uris.get("overlay_uri"),
+            "artifacts": artifacts,
+        }
+    except Exception:
+        return {}

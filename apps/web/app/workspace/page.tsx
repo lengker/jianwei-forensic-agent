@@ -52,11 +52,14 @@ const IMAGE_TOOLS = [
   "fasnet",
   "mvssnet",
   "psccnet",
+  "spec_clip",
+  "npr",
+  "effort",
+  "univfd",
   "fft",
   "wavelet",
   "noise",
-  "effort",
-  "spec_clip",
+  "compression",
 ];
 
 type WorkspaceTab = "overview" | "operators" | "evidence";
@@ -276,6 +279,16 @@ export default function HomePage() {
     }
     return null;
   }, [toolByName]);
+
+  const fftSpectrumUri = useMemo(() => {
+    for (const tool of result?.tool_results || []) {
+      const hit = (tool.artifacts || []).find((u) => u.includes("_fft2d.png"));
+      if (hit) return hit;
+    }
+    return null;
+  }, [result]);
+
+  const compressionTool = toolByName.compression;
 
   const isVideo =
     result?.media?.modality === "video" || result?.media?.modality === "av";
@@ -1284,8 +1297,8 @@ export default function HomePage() {
                                 <div className="media-caption">
                                   <span>
                                     {overlayTool
-                                      ? `可疑伪造区域叠加 · ${toolLabel(overlayTool.tool)}`
-                                      : `篡改置信度热力图 · ${toolLabel(heatmapTool!.tool)}`}
+                                      ? `${["spec_clip", "npr", "effort"].includes(overlayTool.tool) ? "AI 生成频空伪影叠加" : "可疑伪造区域叠加"} · ${toolLabel(overlayTool.tool)}`
+                                      : `${["spec_clip", "npr", "effort"].includes(heatmapTool!.tool) ? "AI 生成响应热力图" : "篡改置信度热力图"} · ${toolLabel(heatmapTool!.tool)}`}
                                   </span>
                                   {overlayTool?.heatmap_uri && (
                                     <a
@@ -1313,13 +1326,75 @@ export default function HomePage() {
                                       (overlayTool?.overlay_uri ||
                                         heatmapTool?.heatmap_uri) as string,
                                     )}
-                                    alt="可疑篡改区域热力图"
+                                    alt="可疑伪影可视化热力图"
                                   />
                                 </div>
                               </div>
                             )}
                           </div>
                         )}
+
+                        {isImage &&
+                          (fftSpectrumUri ||
+                            (compressionTool?.heatmap_uri &&
+                              heatmapTool?.tool !== "compression" &&
+                              overlayTool?.tool !== "compression")) && (
+                            <div
+                              className="media-split"
+                              style={{ marginTop: 16 }}
+                            >
+                              {fftSpectrumUri && (
+                                <div>
+                                  <div className="media-caption">
+                                    <span>
+                                      二维 FFT 对数功率谱 · 扩散/GAN 周期特征
+                                    </span>
+                                    <a
+                                      href={artifactUrl(fftSpectrumUri)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      查看原尺寸 ↗
+                                    </a>
+                                  </div>
+                                  <div className="media-box">
+                                    <img
+                                      src={artifactUrl(fftSpectrumUri)}
+                                      alt="二维 FFT 频域功率谱"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                              {compressionTool?.heatmap_uri &&
+                                heatmapTool?.tool !== "compression" &&
+                                overlayTool?.tool !== "compression" && (
+                                  <div>
+                                    <div className="media-caption">
+                                      <span>
+                                        JPEG 重压缩局部残差图 · 编码史与内容溯源
+                                      </span>
+                                      <a
+                                        href={artifactUrl(
+                                          compressionTool.heatmap_uri,
+                                        )}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        查看原尺寸 ↗
+                                      </a>
+                                    </div>
+                                    <div className="media-box">
+                                      <img
+                                        src={artifactUrl(
+                                          compressionTool.heatmap_uri,
+                                        )}
+                                        alt="JPEG 重压缩局部残差图"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                            </div>
+                          )}
 
                         {!isVideo && !isImage && (
                           <div className="empty">

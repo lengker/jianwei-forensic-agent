@@ -148,10 +148,10 @@ class NPRAdapter(ForensicModelAdapter):
             raise ValueError("npr adapter requires 'image' or 'frames'")
         if self.backend == "native" and self._model is not None:
             try:
-                return self._predict_native(image)
+                return self._predict_native(image, payload)
             except Exception as exc:
                 logger.warning("NPR native failed (%s); heuristic fallback", exc)
-        return self._predict_heuristic(image)
+        return self._predict_heuristic(image, payload)
 
     def _predict_on_frames(self, frames: List[Any]) -> Dict[str, Any]:
         from services.image_forensics.frame_budget import aggregate_frame_scores, select_frames
@@ -205,16 +205,20 @@ class NPRAdapter(ForensicModelAdapter):
         std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
         return ((tensor - mean) / std).unsqueeze(0)
 
-    def _predict_native(self, image: np.ndarray) -> Dict[str, Any]:
+    def _predict_native(self, image: np.ndarray, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        from services.image_forensics.spec_clip_adapter import _save_aigc_visuals_if_requested
+
         tensor = self._preprocess(image).to(self.device)
         with torch.inference_mode():
             logit = self._model(tensor).reshape(-1)[0]
             fake = clamp(float(torch.sigmoid(logit).item()))
+        vis = _save_aigc_visuals_if_requested(image, fake, payload, default_stem="npr", include_fft=False)
         return {
             "fake_score": fake,
             "localization_score": fake,
             "reliability_score": 0.88,
             "confidence": fake * 0.88,
+            **vis,
             "metrics": {
                 "npr_fake_prob": round(fake, 6),
                 "checkpoint": "aigibench",
@@ -223,10 +227,11 @@ class NPRAdapter(ForensicModelAdapter):
             "warnings": [],
         }
 
-    def _predict_heuristic(self, image: np.ndarray) -> Dict[str, Any]:
+    def _predict_heuristic(self, image: np.ndarray, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         self._fell_back_this_call = True
 
         import cv2
+        from services.image_forensics.spec_clip_adapter import _save_aigc_visuals_if_requested
 
         rgb = np.asarray(image, dtype=np.float32)
         gray = rgb.mean(axis=2) if rgb.ndim == 3 else rgb
@@ -235,11 +240,13 @@ class NPRAdapter(ForensicModelAdapter):
         blur = cv2.resize(cv2.resize(gray, (128, 128)), (256, 256), interpolation=cv2.INTER_NEAREST)
         residual = float(np.mean(np.abs(gray - blur)))
         fake = clamp((residual - 2.0) / 12.0)
+        vis = _save_aigc_visuals_if_requested(image, fake, payload, default_stem="npr", include_fft=False)
         return {
             "fake_score": fake,
             "localization_score": fake,
             "reliability_score": 0.3,
             "confidence": fake * 0.3,
+            **vis,
             "metrics": {"residual_mean": round(residual, 4)},
             "warnings": ["NPR weights unavailable; using residual heuristic"],
         }

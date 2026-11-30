@@ -183,3 +183,19 @@ def test_stereo_audio_resampling_does_not_crash() -> None:
     stereo_16k, sr2 = _process(stereo_44k, 44100, 16000, mono=False, offset=0.0, duration=None)
     assert sr2 == 16000
     assert stereo_16k.shape == (mono_16k.shape[0], 2)
+
+
+def test_aigc_visual_artifacts_generated_when_artifact_dir_provided(tmp_path: Path) -> None:
+    from services.image_forensics.spec_clip_adapter import _save_aigc_visuals_if_requested
+
+    rgb = np.random.default_rng(7).integers(0, 255, size=(256, 256, 3), dtype=np.uint8)
+    vis = _save_aigc_visuals_if_requested(
+        rgb,
+        0.92,
+        {"artifact_dir": tmp_path, "stem": "test_spec_clip"},
+        include_fft=True,
+    )
+    assert vis.get("mask_uri") and vis.get("heatmap_uri") and vis.get("overlay_uri")
+    assert any(u.endswith("_fft2d.png") for u in vis.get("artifacts", []))
+    assert (tmp_path / "test_spec_clip_overlay.png").exists()
+    assert (tmp_path / "test_spec_clip_fft2d.png").exists()
