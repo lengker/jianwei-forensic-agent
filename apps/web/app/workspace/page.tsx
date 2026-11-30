@@ -140,6 +140,14 @@ export default function HomePage() {
         setResult(outcome.result);
         setProgress(1);
         setBusy(false);
+        window.setTimeout(() => {
+          const node = document.getElementById("analysis");
+          if (!node) return;
+          const rect = node.getBoundingClientRect();
+          if (rect.top > window.innerHeight * 0.75 || rect.bottom < 0) {
+            node.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        }, 120);
         return;
       }
       setProgress((current) => Math.max(current, outcome.progress));
@@ -330,6 +338,15 @@ export default function HomePage() {
   const failedTools = (result?.tool_results || []).filter(
     (t) => t.status !== "ok",
   ).length;
+  const latestStatusText = useMemo(() => {
+    const last = events.length > 0 ? events[events.length - 1] : null;
+    return last ? plainLanguage(last.message) : null;
+  }, [events]);
+  const jumpToAnalysis = useCallback(() => {
+    document
+      .getElementById("analysis")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
 
   return (
     <div className="app-shell workbench">
@@ -894,7 +911,15 @@ export default function HomePage() {
 
           {/* ------------------------------ 上传受检面板 */}
           <div id="intake" className="wb-intake-layout">
-            <UploadPanel onAnalyze={handleAnalyze} onAnalyzeBatch={handleAnalyzeBatch} busy={busy} error={error} />
+            <UploadPanel
+              onAnalyze={handleAnalyze}
+              onAnalyzeBatch={handleAnalyzeBatch}
+              busy={busy}
+              progress={progress}
+              statusText={latestStatusText}
+              onJumpToAnalysis={jumpToAnalysis}
+              error={error}
+            />
             <aside className="wb-context">
               <section className="wb-brief" id="guide">
                 <div className="wb-brief-heading">

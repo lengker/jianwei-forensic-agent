@@ -30,6 +30,15 @@
   100% { transform: translateY(62%); }
 }
 
+@keyframes scanLine {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(100%); }
+}
+
+@keyframes spinSlow {
+  to { transform: rotate(360deg); }
+}
+
 @keyframes fadeInUp {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }
@@ -738,6 +747,8 @@ h4 {
 }
 
 .upload-drop {
+  position: relative;
+  overflow: hidden;
   margin: 10px 0 0;
   padding: 36px 24px;
   border: 1px dashed var(--rule-strong);
@@ -2110,17 +2121,17 @@ h4 {
   background: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(47, 184, 212, 0.14) 46%,
-    rgba(47, 184, 212, 0.4) 50%,
-    rgba(47, 184, 212, 0.14) 54%,
-    transparent 100%
+    rgba(47, 184, 212, 0.04) 76%,
+    rgba(47, 184, 212, 0.16) 98%,
+    rgba(47, 184, 212, 0.45) 100%
   );
-  transition: opacity 0.3s;
+  transition: opacity 0.25s;
+  will-change: transform;
 }
 
 .scanbeam.active {
   opacity: 1;
-  animation: scan 1.9s linear infinite;
+  animation: scanLine 2.1s linear infinite;
 }
 
 /* =========================================================================
@@ -2245,6 +2256,13 @@ h4 {
 
   .tray-stage {
     animation: none;
+  }
+
+  .scanbeam,
+  .scanbeam.active {
+    display: none !important;
+    opacity: 0 !important;
+    animation: none !important;
   }
 }
 

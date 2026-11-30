@@ -10,6 +10,9 @@ interface Props {
   onAnalyze: (file: File, mode: AnalysisMode, policy?: DecisionPolicy) => Promise<void>;
   onAnalyzeBatch?: (files: File[], mode: AnalysisMode, policy?: DecisionPolicy) => Promise<void>;
   busy?: boolean;
+  progress?: number;
+  statusText?: string | null;
+  onJumpToAnalysis?: () => void;
   error?: string | null;
 }
 
@@ -139,7 +142,15 @@ const POLICIES: Array<{ key: DecisionPolicy; label: string; tip: string }> = [
   { key: "enterprise_auto", label: "高吞吐全自动", tip: "极窄缓冲带，95%+ 流量自动裁决" },
 ];
 
-export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
+export function UploadPanel({
+  onAnalyze,
+  onAnalyzeBatch,
+  busy,
+  progress = 0,
+  statusText,
+  onJumpToAnalysis,
+  error,
+}: Props) {
   const [mode, setMode] = useState<AnalysisMode>("auto");
   const [policy, setPolicy] = useState<DecisionPolicy>("enterprise_balanced");
   const [tab, setTab] = useState<Tab>("image");
@@ -150,6 +161,19 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
   const [loadingSample, setLoadingSample] = useState(false);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!busy) {
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.max(1, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
   useEffect(() => {
     if (!file || !file.type.startsWith("image/")) {
       setPreview(null);
@@ -218,6 +242,16 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
   };
 
   const canAnalyze = !!file && !busy && !loadingSample;
+  const progressPct = Math.max(2, Math.min(100, Math.round(progress * 100)));
+  const stageCaption =
+    statusText ||
+    (elapsedSec >= 6
+      ? "正在加载检测模型权重（首次加载约需 15–40s）…"
+      : "正在初始化取证调度器…");
+  const coldLoadHint =
+    elapsedSec >= 6 && progressPct < 40
+      ? "首次加载大模型权重时后台正在安全初始化，并非卡顿"
+      : "实时进度与证据流同步更新中";
 
   return (
     <div className="sheet wb-upload">
@@ -324,7 +358,7 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
 
               {/* 上传拖拽区域 */}
               <div
-                className={`upload-drop ${dragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
+                className={`upload-drop ${dragging ? "dragging" : ""} ${file ? "has-file" : ""} ${busy ? "is-scanning" : ""}`}
                 role="button"
                 tabIndex={busy ? -1 : 0}
                 aria-disabled={busy}
@@ -350,6 +384,17 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
                   if (dropped && dropped.length) pick(dropped[0]);
                 }}
               >
+                {/* 分析进行中：受控于拖拽区边界的精密扫描光束 */}
+                <div
+                  className={`scanbeam ${busy ? "active" : ""}`}
+                  aria-hidden="true"
+                />
+                {busy && (
+                  <div className="wb-drop-live-pill" aria-hidden="true">
+                    <span className="wb-pulse-dot" />
+                    <span>分析中 · {progressPct}%</span>
+                  </div>
+                )}
                 {preview ? (
                   <img
                     className="wb-file-preview"
@@ -365,9 +410,17 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
                     />
                   </div>
                 )}
-                <h3>{file ? "检材已就绪" : "将检材拖放至此处"}</h3>
+                <h3>
+                  {busy
+                    ? `正在深度检视 · ${progressPct}%`
+                    : file
+                      ? "检材已就绪"
+                      : "将检材拖放至此处"}
+                </h3>
                 <p className="wb-upload-prompt">
-                  {file ? (
+                  {busy ? (
+                    stageCaption
+                  ) : file ? (
                     file.name
                   ) : (
                     <>
@@ -375,7 +428,17 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
                     </>
                   )}
                 </p>
-                <div className="upload-formats">{FORMATS[tab]}</div>
+                <div className="upload-formats">
+                  {busy ? `已用时 ${elapsedSec}s · ${coldLoadHint}` : FORMATS[tab]}
+                </div>
+                {busy && (
+                  <div className="wb-drop-progress" aria-hidden="true">
+                    <div
+                      className="wb-drop-progress-fill"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                )}
                 <input
                   ref={inputRef}
                   type="file"
@@ -389,12 +452,6 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
                   }}
                 />
               </div>
-
-              {/* 分析进行中：光束扫描动效 */}
-              <div
-                className={`scanbeam ${busy ? "active" : ""}`}
-                aria-hidden="true"
-              />
 
               {/* 已选文件卡片 */}
               {file && (
@@ -447,7 +504,7 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
             <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
               <button
                 type="button"
-                className="btn btn-primary btn-lg"
+                className={`btn btn-primary btn-lg ${busy ? "is-busy" : ""}`}
                 style={{ flex: 1 }}
                 disabled={!canAnalyze && batchFiles.length === 0}
                 onClick={() => {
@@ -458,9 +515,14 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
                   }
                 }}
               >
-                <Icon name={busy ? "clock" : "scan"} size={16} strokeWidth={2} />
+                <Icon
+                  name={busy ? "refresh" : "scan"}
+                  size={16}
+                  strokeWidth={2}
+                  className={busy ? "wb-spin" : undefined}
+                />
                 {busy
-                  ? "鉴定分析正在进行…"
+                  ? `正在鉴定分析 · ${progressPct}%（已耗时 ${elapsedSec}s）`
                   : batchFiles.length > 0
                     ? `批量送检 ${batchFiles.length} 个文件`
                     : mode === "auto"
@@ -498,6 +560,37 @@ export function UploadPanel({ onAnalyze, onAnalyzeBatch, busy, error }: Props) {
                 </>
               )}
             </div>
+            {busy && (
+              <div className="wb-inline-progress" role="status" aria-live="polite">
+                <div className="wb-inline-progress-head">
+                  <span className="wb-inline-progress-stage">
+                    <span className="wb-pulse-dot" />
+                    <span title={stageCaption}>{stageCaption}</span>
+                  </span>
+                  <span className="wb-inline-progress-meta">
+                    {progressPct}% · {elapsedSec}s
+                  </span>
+                </div>
+                <div className="progress-track">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                <div className="wb-inline-progress-foot">
+                  <span>{coldLoadHint}</span>
+                  {onJumpToAnalysis && (
+                    <button
+                      type="button"
+                      className="wb-inline-jump"
+                      onClick={onJumpToAnalysis}
+                    >
+                      查看下方实时流水 ↓
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {batchFiles.length > 0 && (
               <div style={{ marginTop: 8, fontSize: 12, color: "var(--teal)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span>已选 {batchFiles.length} 个待批处理文件：{batchFiles.slice(0, 3).map((f) => f.name).join("、")}{batchFiles.length > 3 ? " 等" : ""}</span>

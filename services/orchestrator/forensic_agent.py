@@ -16,6 +16,7 @@ Responsibilities (per the platform design):
 
 from __future__ import annotations
 
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -461,6 +462,62 @@ class ForensicAgent:
         )
         return plan
 
+    def _run_wave_operators(
+        self,
+        operators: List[str],
+        context: OperatorContext,
+        *,
+        max_workers: int,
+        start_progress: float,
+        end_progress: float,
+        start_prefix: str,
+        finish_prefix: str,
+    ) -> List[ToolResult]:
+        """Run an operator batch with thread-safe monotonic progress updates."""
+        total = max(1, len(operators))
+        span = max(0.0, end_progress - start_progress)
+        lock = threading.Lock()
+        state = {"started": 0, "finished": 0, "progress": start_progress}
+
+        def on_start(tool: str) -> None:
+            with lock:
+                state["started"] += 1
+                candidate = start_progress + span * 0.25 * (state["started"] / total)
+                state["progress"] = min(end_progress - 0.02, max(state["progress"], candidate))
+                prog = round(state["progress"], 3)
+            self._emit(
+                AgentEventType.TOOL_STARTED,
+                f"{start_prefix}{tool_label(tool)}",
+                tool=tool,
+                progress=prog,
+            )
+
+        def on_finish(result: ToolResult) -> None:
+            level = EvidenceLevel.LOW
+            label = tool_label(result.tool)
+            message = f"{finish_prefix}{label}"
+            if result.status == "failed":
+                level = EvidenceLevel.HIGH
+                message = f"检测失败：{label}"
+            elif result.status == "skipped":
+                level = EvidenceLevel.INFO
+                message = f"已跳过：{label}"
+            with lock:
+                state["finished"] += 1
+                candidate = start_progress + span * (state["finished"] / total)
+                state["progress"] = max(state["progress"], candidate)
+                prog = round(state["progress"], 3)
+            self._emit(
+                AgentEventType.TOOL_FINISHED,
+                message,
+                tool=result.tool,
+                level=level,
+                progress=prog,
+                payload=result.to_summary(),
+            )
+
+        return run_operators(operators, context, max_workers=max_workers, on_start=on_start, on_finish=on_finish)
+
     def _execute_primary(self, plan: Any, payload: Dict[str, Any]) -> List[ToolResult]:
         context = OperatorContext(
             job_id=self.job_id,
@@ -470,36 +527,17 @@ class ForensicAgent:
             extra=payload,
         )
 
-        def on_start(tool: str) -> None:
-            self._emit(
-                AgentEventType.TOOL_STARTED,
-                f"正在检测：{tool_label(tool)}",
-                tool=tool,
-                progress=0.25,
-            )
-
-        def on_finish(result: ToolResult) -> None:
-            level = EvidenceLevel.LOW
-            label = tool_label(result.tool)
-            message = f"完成：{label}"
-            if result.status == "failed":
-                level = EvidenceLevel.HIGH
-                message = f"检测失败：{label}"
-            elif result.status == "skipped":
-                level = EvidenceLevel.INFO
-                message = f"已跳过：{label}"
-            self._emit(
-                AgentEventType.TOOL_FINISHED,
-                message,
-                tool=result.tool,
-                level=level,
-                progress=0.45,
-                payload=result.to_summary(),
-            )
-
         operators = plan.operators
         self._attempted = list(operators)
-        results = run_operators(operators, context, max_workers=4, on_start=on_start, on_finish=on_finish)
+        results = self._run_wave_operators(
+            operators,
+            context,
+            max_workers=4,
+            start_progress=0.24,
+            end_progress=0.54,
+            start_prefix="正在检测：",
+            finish_prefix="完成：",
+        )
 
         # Surface the effective sampling rate next to the physiological results:
         # the operators reason about the sampled sequence, and the UI has to be
@@ -745,24 +783,15 @@ class ForensicAgent:
             extra=payload,
         )
 
-        def on_start(tool: str) -> None:
-            self._emit(
-                AgentEventType.TOOL_STARTED,
-                f"二次核对：{tool_label(tool)}",
-                tool=tool,
-                progress=0.58,
-            )
-
-        def on_finish(result: ToolResult) -> None:
-            self._emit(
-                AgentEventType.TOOL_FINISHED,
-                f"二次核对完成：{tool_label(result.tool)}",
-                tool=result.tool,
-                progress=0.65,
-                payload=result.to_summary(),
-            )
-
-        extra_results = run_operators(extra, context, max_workers=2, on_start=on_start, on_finish=on_finish)
+        extra_results = self._run_wave_operators(
+            extra,
+            context,
+            max_workers=2,
+            start_progress=0.56,
+            end_progress=0.82,
+            start_prefix="二次核对：",
+            finish_prefix="二次核对完成：",
+        )
         self._attempted.extend(extra)
         for result in extra_results:
             self._record_tool_evidence(result)
